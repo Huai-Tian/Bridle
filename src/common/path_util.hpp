@@ -102,6 +102,36 @@ inline std::wstring normalize_dos_path(std::wstring_view raw) {
     return to_lower_copy(collapsed);
 }
 
+// Expand Windows 8.3 short path components (e.g. "C:\Users\RUNNER~1\...") to canonical long paths.
+// O(1) no-op when '~' is absent. Walks up to the deepest existing ancestor if the leaf does not exist yet.
+inline std::wstring expand_short_path_best_effort(std::wstring_view norm_dos_path) {
+    if (norm_dos_path.find(L'~') == std::wstring_view::npos) {
+        return std::wstring(norm_dos_path);
+    }
+    std::wstring probe(norm_dos_path);
+    std::wstring suffix;
+    for (;;) {
+        wchar_t buf[MAX_PATH * 4]{};
+        DWORD n = GetLongPathNameW(probe.c_str(), buf, static_cast<DWORD>(std::size(buf)));
+        if (n > 0 && n < std::size(buf)) {
+            std::wstring expanded(buf, n);
+            if (!suffix.empty()) {
+                if (!expanded.empty() && expanded.back() != L'\\' && suffix.front() != L'\\') {
+                    expanded.push_back(L'\\');
+                }
+                expanded += suffix;
+            }
+            return normalize_dos_path(expanded);
+        }
+        auto slash = probe.find_last_of(L'\\');
+        if (slash == std::wstring::npos || slash <= 2) {
+            return std::wstring(norm_dos_path);
+        }
+        suffix = probe.substr(slash) + suffix;
+        probe.resize(slash);
+    }
+}
+
 // Normalize registry path: map HKLM / HKCU to lowercase NT kernel form (\registry\machine / \registry\user\*).
 inline std::wstring normalize_reg_path(std::wstring_view raw) {
     std::wstring low = to_lower_copy(raw);

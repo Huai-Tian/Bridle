@@ -426,7 +426,8 @@ int wmain(int argc, wchar_t* argv[]) {
         bridle::FilterEngine fe;
         fe.compile(policy);
         if (!test_fs.empty()) {
-            std::wstring np = bridle::normalize_dos_path(bridle::expand_env_vars(test_fs));
+            std::wstring np = bridle::expand_short_path_best_effort(
+                bridle::normalize_dos_path(bridle::expand_env_vars(test_fs)));
             print_utf8("  FS   '" + bridle::wide_to_utf8(np) + "' -> " +
                        (fe.is_path_hidden(np) ? "HIDDEN" : "VISIBLE") + "\n");
         }

@@ -112,7 +112,7 @@ bool compile_target_pattern(const std::string& raw, TargetPattern& out, std::str
     }
 
     std::wstring expanded = expand_env_vars(w);
-    std::wstring norm = normalize_dos_path(expanded);
+    std::wstring norm = expand_short_path_best_effort(normalize_dos_path(expanded));
     out.normalized = norm;
 
     if (has_glob_chars(norm)) {
@@ -159,7 +159,7 @@ bool validate_and_append_fs_entry(
         regexes.push_back(std::move(body));
         return true;
     }
-    std::wstring norm = normalize_dos_path(expand_env_vars(w));
+    std::wstring norm = expand_short_path_best_effort(normalize_dos_path(expand_env_vars(w)));
     if (norm.empty()) return true;
     if (has_glob_chars(norm)) globs.push_back(std::move(norm));
     else literals.push_back(std::move(norm));
@@ -626,7 +626,7 @@ bool RuleSet::compile_policy_for_exe(
     out_policy = PolicyData{};
     out_matched_ids.clear();
 
-    std::wstring norm_target = normalize_dos_path(target_full_path);
+    std::wstring norm_target = expand_short_path_best_effort(normalize_dos_path(target_full_path));
 
     for (const auto& cr : rules_) {
         if (!cr.doc.enabled) continue;

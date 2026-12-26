@@ -29,9 +29,9 @@ std::wstring resolve_object_attributes_dos_path(POBJECT_ATTRIBUTES oa) {
             combined.push_back(L'\\');
         }
         combined.append(rel);
-        return normalize_dos_path(combined);
+        return expand_short_path_best_effort(normalize_dos_path(combined));
     }
-    return normalize_dos_path(rel);
+    return expand_short_path_best_effort(normalize_dos_path(rel));
 }
 
 bool extract_dir_entry_name(ULONG cls, const uint8_t* entry, std::wstring_view& out_name) {
