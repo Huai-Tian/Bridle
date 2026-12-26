@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "name": "Privacy Baseline (Base Rule)",
+  "enabled": true,
+  "restrict": {
+    "fs": {
+      "hide": [
+        "%USERPROFILE%\\.ssh",
+        "%USERPROFILE%\\.gnupg",
+        "%USERPROFILE%\\.aws",
+        "%USERPROFILE%\\.kube",
+        "%USERPROFILE%\\.docker\\config.json",
+        "%USERPROFILE%\\.git-credentials",
+        "%APPDATA%\\Mozilla\\Firefox\\Profiles",
+        "%LOCALAPPDATA%\\Google\\Chrome\\User Data",
+        "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data",
+        "re:.*\\.(kdbx|pem|p12|pfx)$"
+      ],
+      "allow": []
+    },
+    "process": {
+      "hide": [
+        "KeePass*.exe",
+        "1Password*.exe",
+        "Bitwarden*.exe",
+        "re:^(clash|v2ray|mihomo).*\\.exe$"
+      ]
+    },
+    "registry": {
+      "hide": [
+        "HKCU\\Software\\Telegram Desktop",
+        "HKCU\\Software\\KeePass"
+      ]
+    }
+  }
+}

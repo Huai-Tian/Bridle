@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  build-and-attack-test:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build x64 & x86 Release (/W4 /WX)
+        shell: pwsh
+        run: |
+          .\scripts\build.ps1 -Config Release
+
+      - name: Run Full Attack-Surface Test Matrix (including live IFEO)
+        shell: pwsh
+        run: |
+          .\tests\run_tests.ps1 -RequireAdmin
+
+      - name: Package Release Bundle (exclude test binaries)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release_pkg\rules | Out-Null
+          Copy-Item dist\bridle.exe release_pkg\
+          Copy-Item dist\bridle_hook64.dll release_pkg\
+          Copy-Item dist\bridle_hook32.dll release_pkg\
+          Copy-Item dist\rules\*.json release_pkg\rules\
+          Copy-Item LICENSE, README.md, README_ZH.md release_pkg\
+
+      - name: Upload Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bridle-windows-x64-x86
+          path: release_pkg/
+          if-no-files-found: error

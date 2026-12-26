@@ -1,0 +1,6 @@
+build/
+dist/
+stats/
+*.user
+*.suo
+.vs/
