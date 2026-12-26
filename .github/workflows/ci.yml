@@ -10,8 +10,13 @@ jobs:
   build-and-attack-test:
     runs-on: windows-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - name: Checkout (SHA-256 repository compatible)
+        shell: pwsh
+        run: |
+          git init --object-format=sha256
+          git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
+          git fetch --depth 1 origin "${{ github.ref }}"
+          git checkout --detach FETCH_HEAD
 
       - name: Build x64 & x86 Release (/W4 /WX)
         shell: pwsh
