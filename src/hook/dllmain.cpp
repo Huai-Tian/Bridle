@@ -67,26 +67,55 @@ void install_hooks() {
         }
     }
 
+    std::vector<void*> attached_entries;
+    auto attach_and_track = [&](auto& orig_fn, auto hooked_fn) {
+        if (!orig_fn) return;
+        void* raw_entry = reinterpret_cast<void*>(orig_fn);
+        if (DetourAttach(reinterpret_cast<PVOID*>(&orig_fn), hooked_fn) == NO_ERROR) {
+            attached_entries.push_back(raw_entry);
+        }
+    };
+
     DetourTransactionBegin();
     DetourUpdateThread(GetCurrentThread());
 
-    if (st.orig_nt_create_file) DetourAttach(reinterpret_cast<PVOID*>(&st.orig_nt_create_file), HookedNtCreateFile);
-    if (st.orig_nt_open_file) DetourAttach(reinterpret_cast<PVOID*>(&st.orig_nt_open_file), HookedNtOpenFile);
-    if (st.orig_nt_query_attr_file) DetourAttach(reinterpret_cast<PVOID*>(&st.orig_nt_query_attr_file), HookedNtQueryAttributesFile);
-    if (st.orig_nt_query_full_attr_file) DetourAttach(reinterpret_cast<PVOID*>(&st.orig_nt_query_full_attr_file), HookedNtQueryFullAttributesFile);
-    if (st.orig_nt_query_dir_file) DetourAttach(reinterpret_cast<PVOID*>(&st.orig_nt_query_dir_file), HookedNtQueryDirectoryFile);
-    if (st.orig_nt_query_dir_file_ex) DetourAttach(reinterpret_cast<PVOID*>(&st.orig_nt_query_dir_file_ex), HookedNtQueryDirectoryFileEx);
-    if (st.orig_nt_query_sys_info) DetourAttach(reinterpret_cast<PVOID*>(&st.orig_nt_query_sys_info), HookedNtQuerySystemInformation);
-    if (st.orig_nt_create_key) DetourAttach(reinterpret_cast<PVOID*>(&st.orig_nt_create_key), HookedNtCreateKey);
-    if (st.orig_nt_open_key) DetourAttach(reinterpret_cast<PVOID*>(&st.orig_nt_open_key), HookedNtOpenKey);
-    if (st.orig_nt_open_key_ex) DetourAttach(reinterpret_cast<PVOID*>(&st.orig_nt_open_key_ex), HookedNtOpenKeyEx);
-    if (st.orig_nt_enumerate_key) DetourAttach(reinterpret_cast<PVOID*>(&st.orig_nt_enumerate_key), HookedNtEnumerateKey);
-    if (st.orig_create_process_internal_w) {
-        DetourAttach(reinterpret_cast<PVOID*>(&st.orig_create_process_internal_w), HookedCreateProcessInternalW);
-    }
+    attach_and_track(st.orig_nt_create_file, HookedNtCreateFile);
+    attach_and_track(st.orig_nt_open_file, HookedNtOpenFile);
+    attach_and_track(st.orig_nt_query_attr_file, HookedNtQueryAttributesFile);
+    attach_and_track(st.orig_nt_query_full_attr_file, HookedNtQueryFullAttributesFile);
+    attach_and_track(st.orig_nt_query_dir_file, HookedNtQueryDirectoryFile);
+    attach_and_track(st.orig_nt_query_dir_file_ex, HookedNtQueryDirectoryFileEx);
+    attach_and_track(st.orig_nt_query_sys_info, HookedNtQuerySystemInformation);
+    attach_and_track(st.orig_nt_create_key, HookedNtCreateKey);
+    attach_and_track(st.orig_nt_open_key, HookedNtOpenKey);
+    attach_and_track(st.orig_nt_open_key_ex, HookedNtOpenKeyEx);
+    attach_and_track(st.orig_nt_enumerate_key, HookedNtEnumerateKey);
+    attach_and_track(st.orig_create_process_internal_w, HookedCreateProcessInternalW);
 
     if (DetourTransactionCommit() == NO_ERROR) {
+        st.watches.clear();
+        st.watches.reserve(attached_entries.size());
+        for (void* entry : attached_entries) {
+            HookWatch w{};
+            w.entry = entry;
+            std::memcpy(w.expected, entry, sizeof(w.expected));
+            st.watches.push_back(w);
+        }
         st.active.store(true, std::memory_order_release);
+        install_net_hooks();
+    }
+}
+
+void check_hook_integrity(bool immediate_flush) {
+    auto& st = state();
+    if (st.hook_removed_reported.load(std::memory_order_acquire) || st.watches.empty()) return;
+    for (const auto& w : st.watches) {
+        if (w.entry && std::memcmp(w.entry, w.expected, sizeof(w.expected)) != 0) {
+            if (!st.hook_removed_reported.exchange(true, std::memory_order_acq_rel)) {
+                st.audit.record("warn", L"hook_removed", immediate_flush);
+            }
+            return;
+        }
     }
 }
 
@@ -120,6 +149,7 @@ extern "C" DWORD WINAPI BridleInit(LPVOID param) {
 
     st.filter.compile(st.policy);
     st.audit.init(st.policy.rule_label, bridle::hook::get_self_proc_basename(), st.policy.stats_file_path);
+    st.audit.set_before_flush_check([]() { bridle::hook::check_hook_integrity(/*immediate_flush=*/false); });
 
     bridle::hook::ReentrancyGuard guard;
     bridle::hook::install_hooks();
@@ -134,6 +164,8 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID /*reserved*/) {
         auto& st = bridle::hook::state();
         if (st.active.exchange(false, std::memory_order_acq_rel)) {
             bridle::hook::ReentrancyGuard guard;
+            bridle::hook::uninstall_net_hooks();
+            bridle::hook::check_hook_integrity(/*immediate_flush=*/false);
             st.audit.flush();
         }
     }

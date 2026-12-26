@@ -51,6 +51,12 @@ Copy-Item $Mustang64 $SameNameOutside
 # Pick a real running svchost.exe PID to verify EnumProcesses (PSAPI) hiding as well
 $SvchostPid = (Get-Process -Name svchost | Select-Object -First 1).Id
 
+# Start a temporary loopback TCP listener on an ephemeral high port to test port hiding + active connect blocking
+$TcpListener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+$TcpListener.Start()
+$TestPort = ([System.Net.IPEndPoint]$TcpListener.LocalEndpoint).Port
+$env:HTTP_PROXY = "http://127.0.0.1:$TestPort"
+
 # Create test HKCU registry keys
 $RegParent = "Software\BridleAttackTest_" + [Guid]::NewGuid().ToString("N").Substring(0, 8)
 New-Item -Path "HKCU:\$RegParent\HiddenLiteral" -Force | Out-Null
@@ -94,6 +100,14 @@ function Assert-AllBlocked([string]$Text, [string]$Prefix) {
     Assert-Contains $Text "[$Prefix] REG_ENUM_REGEX:NO" "$Prefix RegEnumKeyEx hides regex"
     Assert-Contains $Text "[$Prefix] REG_OPEN_REGEX:NO" "$Prefix RegOpenKeyEx hides regex"
     Assert-Contains $Text "[$Prefix] REG_ENUM_VISIBLE:YES" "$Prefix reg sibling stays visible"
+    Assert-Contains $Text "[$Prefix] NET_TCP_SEES_PORT:NO" "$Prefix GetExtendedTcpTable hides local port"
+    Assert-Contains $Text "[$Prefix] NET_CONNECT_PORT:NO" "$Prefix active connect(127.0.0.1:port) refused"
+    Assert-Contains $Text "[$Prefix] NET_MAC_MASKED:YES" "$Prefix GetAdaptersAddresses masks MAC fingerprint"
+    Assert-Contains $Text "[$Prefix] NET_ARP_COUNT:0" "$Prefix GetIpNetTable hides LAN ARP neighbors"
+    Assert-Contains $Text "[$Prefix] NET_LAN_BLOCKED:YES" "$Prefix RFC1918 LAN scan blocked"
+    Assert-Contains $Text "[$Prefix] NET_ICMP_BLOCKED:YES" "$Prefix LAN ICMP ping blocked"
+    Assert-Contains $Text "[$Prefix] NET_PROXY_ENV:NO" "$Prefix HTTP_PROXY env hidden"
+    Assert-Contains $Text "[$Prefix] NET_WINHTTP_PROXY_HIDDEN:YES" "$Prefix late-loaded WinHTTP proxy hidden"
 }
 
 $IfeoApplied = $false
@@ -117,6 +131,14 @@ try {
                     "HKCU\$RegParent\HiddenLiteral",
                     "re:HKCU\\$RegParentRe\\SecretWallet[0-9]+"
                 )
+            }
+            network = @{
+                hide_adapters = @('re:(wintun|wireguard|clash)')
+                mask_mac = $true
+                hide_arp = $true
+                hide_lan = $true
+                hide_ports = @($TestPort)
+                hide_proxy = $true
             }
         }
     } | ConvertTo-Json -Depth 6
@@ -145,7 +167,9 @@ try {
         "--reg-parent", $RegParent,
         "--reg-hidden", "HiddenLiteral",
         "--reg-regex", "SecretWallet99",
-        "--reg-visible", "VisibleSibling"
+        "--reg-visible", "VisibleSibling",
+        "--net-port", "$TestPort",
+        "--net-check"
     )
 
     Write-Host "`n[1/10] Rule validate & directory PE discovery (x64 + x86 + exclude)..."
@@ -180,6 +204,9 @@ try {
     Assert-Contains $rawOut "[BASE:x64] PROC_TOOLHELP:YES" "Baseline Toolhelp sees svchost"
     Assert-Contains $rawOut "[BASE:x64] PROC_PSAPI:YES" "Baseline PSAPI sees svchost PID"
     Assert-Contains $rawOut "[BASE:x64] REG_CREATE_HIDDEN:YES" "Baseline RegCreateKeyEx probes hidden key"
+    Assert-Contains $rawOut "[BASE:x64] NET_TCP_SEES_PORT:YES" "Baseline TcpTable sees listening port"
+    Assert-Contains $rawOut "[BASE:x64] NET_CONNECT_PORT:YES" "Baseline active connect reaches listening port"
+    Assert-Contains $rawOut "[BASE:x64] NET_PROXY_ENV:YES" "Baseline sees HTTP_PROXY env"
 
     Write-Host "`n[4/10] Topology 1: Main(x64) -> ChildProcess(x64)..."
     $out4 = (& $Bridle run --wait $Suite64 --tag M64 --spawn $Suite64 --spawn-tag C64 @CommonArgs 2>&1 | Out-String)
@@ -218,6 +245,7 @@ try {
     Assert-Contains $statsOut "[telemetry32.exe]" "Stats records x86 process"
     Assert-Contains $statsOut "[externalprobe32.exe]" "Stats records out-of-dir x86 process"
     Assert-Contains $statsOut "[externalprobe64.exe]" "Stats records out-of-dir x64 process"
+    Assert-Contains $statsOut "(net)" "Stats records network blocks"
 
     Write-Host "`n[10/10] Live IFEO apply -> transparent double-click launch -> same-name non-target passthrough -> reset..."
     if (-not $IsAdmin) {
@@ -265,6 +293,8 @@ try {
 
     Write-Host "`nALL ATTACK-SURFACE TEST SUITES PASSED!" -ForegroundColor Cyan
 } finally {
+    if ($TcpListener) { $TcpListener.Stop() }
+    Remove-Item Env:HTTP_PROXY -ErrorAction SilentlyContinue
     if ($IfeoApplied) {
         & $Bridle reset 2>&1 | Out-Null
     }

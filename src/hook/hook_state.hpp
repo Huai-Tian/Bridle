@@ -11,11 +11,18 @@
 
 namespace bridle::hook {
 
+struct HookWatch {
+    void* entry{nullptr};
+    uint8_t expected[5]{};
+};
+
 struct HookState {
     std::atomic<bool> active{false};
+    std::atomic<bool> hook_removed_reported{false};
     PolicyData policy;
     FilterEngine filter;
     std::vector<uint8_t> raw_blob;
+    std::vector<HookWatch> watches;
     AuditLog audit;
 
     nt::FnNtCreateFile orig_nt_create_file{nullptr};
@@ -83,5 +90,9 @@ NTSTATUS NTAPI HookedNtOpenKey(PHANDLE KeyHandle, ACCESS_MASK DesiredAccess, POB
 NTSTATUS NTAPI HookedNtOpenKeyEx(PHANDLE KeyHandle, ACCESS_MASK DesiredAccess, POBJECT_ATTRIBUTES ObjectAttributes, ULONG OpenOptions);
 NTSTATUS NTAPI HookedNtEnumerateKey(HANDLE KeyHandle, ULONG Index, ULONG KeyInformationClass,
                                     PVOID KeyInformation, ULONG Length, PULONG ResultLength);
+
+// Local network environment & fingerprint hooks (hook_net.cpp)
+void install_net_hooks();
+void uninstall_net_hooks();
 
 } // namespace bridle::hook

@@ -400,6 +400,14 @@ int wmain(int argc, wchar_t* argv[]) {
                 ro["fs_allow"] = str_vec_to_json(cr.doc.fs_allow);
                 ro["proc_hide"] = str_vec_to_json(cr.doc.proc_hide);
                 ro["reg_hide"] = str_vec_to_json(cr.doc.reg_hide);
+                ro["net_hide_adapters"] = str_vec_to_json(cr.doc.net_hide_adapters);
+                bridle::json::Array ports_arr;
+                for (uint32_t p : cr.doc.net_hide_ports) ports_arr.emplace_back(static_cast<int64_t>(p));
+                ro["net_hide_ports"] = std::move(ports_arr);
+                ro["net_mask_mac"] = cr.doc.net_mask_mac;
+                ro["net_hide_arp"] = cr.doc.net_hide_arp;
+                ro["net_hide_lan"] = cr.doc.net_hide_lan;
+                ro["net_hide_proxy"] = cr.doc.net_hide_proxy;
                 rules_arr.emplace_back(std::move(ro));
             }
             root["rules"] = std::move(rules_arr);
@@ -594,12 +602,15 @@ int wmain(int argc, wchar_t* argv[]) {
             return 1;
         }
         std::wstring target = resolve_full_exe_path(args[1]);
-        std::wstring test_fs, test_proc, test_reg;
+        std::wstring test_fs, test_proc, test_reg, test_adapter;
+        uint16_t test_port = 0;
         for (size_t i = 2; i < args.size(); ++i) {
             const auto& a = args[i];
             if (a == L"--fs" && i + 1 < args.size()) test_fs = args[++i];
             else if (a == L"--proc" && i + 1 < args.size()) test_proc = args[++i];
             else if (a == L"--reg" && i + 1 < args.size()) test_reg = args[++i];
+            else if (a == L"--adapter" && i + 1 < args.size()) test_adapter = args[++i];
+            else if (a == L"--port" && i + 1 < args.size()) test_port = static_cast<uint16_t>(_wtoi(args[++i].c_str()));
         }
 
         bridle::cli::RuleSet rs;
@@ -647,6 +658,15 @@ int wmain(int argc, wchar_t* argv[]) {
                 o["reg_norm"] = bridle::wide_to_utf8(nr);
                 o["reg_hidden"] = active && fe.is_reg_hidden(nr);
             }
+            if (!test_adapter.empty()) {
+                std::wstring na = bridle::to_lower_copy(test_adapter);
+                o["adapter_norm"] = bridle::wide_to_utf8(na);
+                o["adapter_hidden"] = active && fe.is_adapter_hidden(na);
+            }
+            if (test_port != 0) {
+                o["port"] = static_cast<int64_t>(test_port);
+                o["port_hidden"] = active && fe.is_port_hidden(test_port);
+            }
             print_utf8(bridle::json::dump(bridle::json::Value(std::move(o)), 2) + "\n");
             return 0;
         }
@@ -675,6 +695,15 @@ int wmain(int argc, wchar_t* argv[]) {
             std::wstring nr = bridle::normalize_reg_path(bridle::expand_env_vars(test_reg));
             print_utf8("  REG  '" + bridle::wide_to_utf8(nr) + "' -> " +
                        (fe.is_reg_hidden(nr) ? "HIDDEN" : "VISIBLE") + "\n");
+        }
+        if (!test_adapter.empty()) {
+            std::wstring na = bridle::to_lower_copy(test_adapter);
+            print_utf8("  ADPT '" + bridle::wide_to_utf8(na) + "' -> " +
+                       (fe.is_adapter_hidden(na) ? "HIDDEN" : "VISIBLE") + "\n");
+        }
+        if (test_port != 0) {
+            print_utf8("  PORT " + std::to_string(test_port) + " -> " +
+                       (fe.is_port_hidden(test_port) ? "HIDDEN" : "VISIBLE") + "\n");
         }
         return 0;
     }
@@ -745,8 +774,12 @@ int wmain(int argc, wchar_t* argv[]) {
         for (const auto& rs : all) {
             print_utf8("[" + rs.rule + "] total blocked: " + std::to_string(rs.total_blocked) + "\n");
             for (const auto& ev : rs.events) {
-                print_utf8("  (" + ev.kind + ") [" + ev.proc + "] x" + std::to_string(ev.count) +
-                           "  " + ev.target + "\n");
+                if (ev.kind == "warn" && ev.target == "hook_removed") {
+                    print_utf8("  [WARN] 目标进程 " + ev.proc + " 的 HOOK 被摘除\n");
+                } else {
+                    print_utf8("  (" + ev.kind + ") [" + ev.proc + "] x" + std::to_string(ev.count) +
+                               "  " + ev.target + "\n");
+                }
             }
         }
         return 0;

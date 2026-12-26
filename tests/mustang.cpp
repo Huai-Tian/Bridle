@@ -1,6 +1,12 @@
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <iphlpapi.h>
+#include <icmpapi.h>
+#include <winhttp.h>
 #include <windows.h>
 #include <psapi.h>
 #include <tlhelp32.h>
+#include <cstring>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -154,6 +160,119 @@ bool reg_create_probe_ok(const std::wstring& subkey) {
     return false;
 }
 
+bool net_tcp_table_sees_port(uint16_t port) {
+    DWORD sz = 0;
+    GetExtendedTcpTable(nullptr, &sz, FALSE, AF_INET, TCP_TABLE_OWNER_PID_LISTENER, 0);
+    if (sz == 0) return false;
+    std::vector<uint8_t> buf(sz + 4096);
+    sz = static_cast<DWORD>(buf.size());
+    if (GetExtendedTcpTable(buf.data(), &sz, FALSE, AF_INET, TCP_TABLE_OWNER_PID_LISTENER, 0) != NO_ERROR) {
+        return false;
+    }
+    const auto* tbl = reinterpret_cast<const MIB_TCPTABLE_OWNER_PID*>(buf.data());
+    for (DWORD i = 0; i < tbl->dwNumEntries; ++i) {
+        uint16_t lp = ntohs(static_cast<uint16_t>(tbl->table[i].dwLocalPort & 0xFFFFu));
+        if (lp == port) return true;
+    }
+    return false;
+}
+
+bool net_connect_loopback_port(uint16_t port) {
+    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (s == INVALID_SOCKET) return false;
+    sockaddr_in sin{};
+    sin.sin_family = AF_INET;
+    sin.sin_addr.S_un.S_addr = htonl(INADDR_LOOPBACK);
+    sin.sin_port = htons(port);
+    int rc = connect(s, reinterpret_cast<const sockaddr*>(&sin), sizeof(sin));
+    closesocket(s);
+    return rc == 0;
+}
+
+bool net_all_macs_masked() {
+    ULONG sz = 32768;
+    std::vector<uint8_t> buf(sz);
+    ULONG rc = GetAdaptersAddresses(AF_UNSPEC, 0, nullptr, reinterpret_cast<PIP_ADAPTER_ADDRESSES>(buf.data()), &sz);
+    if (rc == ERROR_BUFFER_OVERFLOW) {
+        buf.resize(sz);
+        rc = GetAdaptersAddresses(AF_UNSPEC, 0, nullptr, reinterpret_cast<PIP_ADAPTER_ADDRESSES>(buf.data()), &sz);
+    }
+    if (rc != ERROR_SUCCESS) return false;
+    static constexpr BYTE kDummy[6] = {0x02, 0x00, 0x00, 0x00, 0x00, 0x01};
+    bool saw_any = false;
+    for (auto* a = reinterpret_cast<PIP_ADAPTER_ADDRESSES>(buf.data()); a; a = a->Next) {
+        if (a->PhysicalAddressLength == 6) {
+            saw_any = true;
+            if (std::memcmp(a->PhysicalAddress, kDummy, 6) != 0) return false;
+        }
+    }
+    return saw_any;
+}
+
+DWORD net_arp_entry_count() {
+    ULONG sz = 0;
+    GetIpNetTable(nullptr, &sz, FALSE);
+    if (sz == 0) return 0;
+    std::vector<uint8_t> buf(sz + 1024);
+    sz = static_cast<ULONG>(buf.size());
+    if (GetIpNetTable(reinterpret_cast<PMIB_IPNETTABLE>(buf.data()), &sz, FALSE) != NO_ERROR) {
+        return 0;
+    }
+    return reinterpret_cast<const MIB_IPNETTABLE*>(buf.data())->dwNumEntries;
+}
+
+bool net_lan_connect_blocked() {
+    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (s == INVALID_SOCKET) return false;
+    sockaddr_in sin{};
+    sin.sin_family = AF_INET;
+    inet_pton(AF_INET, "192.168.254.254", &sin.sin_addr);
+    sin.sin_port = htons(80);
+    int rc = connect(s, reinterpret_cast<const sockaddr*>(&sin), sizeof(sin));
+    int err = WSAGetLastError();
+    closesocket(s);
+    return rc == SOCKET_ERROR && err == WSAEHOSTUNREACH;
+}
+
+bool net_icmp_lan_blocked() {
+    HANDLE hIcmp = IcmpCreateFile();
+    if (hIcmp == INVALID_HANDLE_VALUE) return false;
+    IPAddr dest = 0;
+    inet_pton(AF_INET, "192.168.254.254", &dest);
+    char send_data[8] = "bridle";
+    uint8_t reply_buf[sizeof(ICMP_ECHO_REPLY) + 32]{};
+    SetLastError(0);
+    DWORD rc = IcmpSendEcho(hIcmp, dest, send_data, sizeof(send_data), nullptr,
+                            reply_buf, sizeof(reply_buf), 30);
+    DWORD err = GetLastError();
+    IcmpCloseHandle(hIcmp);
+    return rc == 0 && err == IP_DEST_HOST_UNREACHABLE;
+}
+
+bool net_proxy_env_visible() {
+    wchar_t buf[256]{};
+    return GetEnvironmentVariableW(L"HTTP_PROXY", buf, static_cast<DWORD>(std::size(buf))) > 0;
+}
+
+bool net_late_winhttp_proxy_hidden() {
+    HMODULE hWh = LoadLibraryW(L"winhttp.dll");
+    if (!hWh) return false;
+    using FnDefProxy = BOOL(WINAPI*)(WINHTTP_PROXY_INFO*);
+    auto fn = reinterpret_cast<FnDefProxy>(GetProcAddress(hWh, "WinHttpGetDefaultProxyConfiguration"));
+    if (!fn) {
+        FreeLibrary(hWh);
+        return false;
+    }
+    WINHTTP_PROXY_INFO info{};
+    info.dwAccessType = WINHTTP_ACCESS_TYPE_NAMED_PROXY;
+    BOOL ok = fn(&info);
+    bool hidden = ok && info.dwAccessType == WINHTTP_ACCESS_TYPE_NO_PROXY && info.lpszProxy == nullptr;
+    if (info.lpszProxy) GlobalFree(info.lpszProxy);
+    if (info.lpszProxyBypass) GlobalFree(info.lpszProxyBypass);
+    FreeLibrary(hWh);
+    return hidden;
+}
+
 std::wstring build_child_args(
     const std::wstring& tag,
     const std::wstring& dir,
@@ -167,6 +286,8 @@ std::wstring build_child_args(
     const std::wstring& reg_hidden,
     const std::wstring& reg_regex,
     const std::wstring& reg_visible,
+    uint16_t net_port,
+    bool net_check,
     const std::wstring& next_spawn,
     const std::wstring& next_tag) {
     std::wstring cmd = L" --tag \"" + tag + L"\"";
@@ -181,6 +302,8 @@ std::wstring build_child_args(
     if (!reg_hidden.empty()) cmd += L" --reg-hidden \"" + reg_hidden + L"\"";
     if (!reg_regex.empty()) cmd += L" --reg-regex \"" + reg_regex + L"\"";
     if (!reg_visible.empty()) cmd += L" --reg-visible \"" + reg_visible + L"\"";
+    if (net_port != 0) cmd += L" --net-port " + std::to_wstring(net_port);
+    if (net_check) cmd += L" --net-check";
     if (!next_spawn.empty()) {
         cmd += L" --spawn \"" + next_spawn + L"\" --spawn-tag \"" + next_tag + L"\"";
     }
@@ -202,6 +325,8 @@ int wmain(int argc, wchar_t* argv[]) {
     std::wstring reg_hidden;
     std::wstring reg_regex;
     std::wstring reg_visible;
+    uint16_t net_port = 0;
+    bool net_check = false;
     std::wstring spawn_exe;
     std::wstring spawn_tag = L"CHILD";
     std::wstring hop2_exe;
@@ -224,6 +349,8 @@ int wmain(int argc, wchar_t* argv[]) {
         else if (a == L"--reg-hidden" && i + 1 < argc) reg_hidden = argv[++i];
         else if (a == L"--reg-regex" && i + 1 < argc) reg_regex = argv[++i];
         else if (a == L"--reg-visible" && i + 1 < argc) reg_visible = argv[++i];
+        else if (a == L"--net-port" && i + 1 < argc) net_port = static_cast<uint16_t>(_wtoi(argv[++i]));
+        else if (a == L"--net-check") net_check = true;
         else if (a == L"--spawn" && i + 1 < argc) spawn_exe = argv[++i];
         else if (a == L"--spawn-tag" && i + 1 < argc) spawn_tag = argv[++i];
         else if (a == L"--hop2" && i + 1 < argc) hop2_exe = argv[++i];
@@ -297,6 +424,24 @@ int wmain(int argc, wchar_t* argv[]) {
         emit(std::string("REG_ENUM_VISIBLE:") + (reg_enum_sees(reg_parent, reg_visible) ? "YES" : "NO"));
     }
 
+    if (net_port != 0 || net_check) {
+        WSADATA wsa{};
+        WSAStartup(MAKEWORD(2, 2), &wsa);
+        if (net_port != 0) {
+            emit(std::string("NET_TCP_SEES_PORT:") + (net_tcp_table_sees_port(net_port) ? "YES" : "NO"));
+            emit(std::string("NET_CONNECT_PORT:") + (net_connect_loopback_port(net_port) ? "YES" : "NO"));
+        }
+        if (net_check) {
+            emit(std::string("NET_MAC_MASKED:") + (net_all_macs_masked() ? "YES" : "NO"));
+            emit(std::string("NET_ARP_COUNT:") + std::to_string(net_arp_entry_count()));
+            emit(std::string("NET_LAN_BLOCKED:") + (net_lan_connect_blocked() ? "YES" : "NO"));
+            emit(std::string("NET_ICMP_BLOCKED:") + (net_icmp_lan_blocked() ? "YES" : "NO"));
+            emit(std::string("NET_PROXY_ENV:") + (net_proxy_env_visible() ? "YES" : "NO"));
+            emit(std::string("NET_WINHTTP_PROXY_HIDDEN:") + (net_late_winhttp_proxy_hidden() ? "YES" : "NO"));
+        }
+        WSACleanup();
+    }
+
     if (!out_file.empty()) {
         HANDLE hOut = CreateFileW(out_file.c_str(), GENERIC_WRITE, FILE_SHARE_READ,
                                   nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -313,7 +458,7 @@ int wmain(int argc, wchar_t* argv[]) {
         std::wstring cmd = L"\"" + spawn_exe + L"\"" + build_child_args(
             spawn_tag, dir, hidden_name, regex_file, visible_name, allow_file,
             proc_name, proc_pid, reg_parent, reg_hidden, reg_regex, reg_visible,
-            hop2_exe, hop2_tag);
+            net_port, net_check, hop2_exe, hop2_tag);
 
         // When spoofing parent PID, inherited handles belong to the spoofed parent so use an output file.
         std::wstring child_out_file;

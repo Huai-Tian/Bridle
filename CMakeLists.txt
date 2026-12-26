@@ -41,6 +41,7 @@ add_library(${BRIDLE_HOOK_TARGET} SHARED
     src/hook/hook_fs.cpp
     src/hook/hook_proc.cpp
     src/hook/hook_reg.cpp
+    src/hook/hook_net.cpp
     src/hook/bridle_hook.def
     resources/bridle_hook.rc
 )
@@ -64,7 +65,7 @@ target_compile_definitions(${BRIDLE_MUSTANG_TARGET} PRIVATE
     WIN32_LEAN_AND_MEAN
     NOMINMAX
 )
-target_link_libraries(${BRIDLE_MUSTANG_TARGET} PRIVATE advapi32 psapi)
+target_link_libraries(${BRIDLE_MUSTANG_TARGET} PRIVATE advapi32 psapi ws2_32 iphlpapi)
 
 set(BRIDLE_TARGETS ${BRIDLE_HOOK_TARGET} ${BRIDLE_MUSTANG_TARGET})
 

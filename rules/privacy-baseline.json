@@ -31,6 +31,16 @@
         "HKCU\\Software\\Telegram Desktop",
         "HKCU\\Software\\KeePass"
       ]
+    },
+    "network": {
+      "hide_adapters": [
+        "re:(wintun|wireguard|tailscale|clash|mihomo|vmware|vbox|tap-windows|hyper-v)"
+      ],
+      "mask_mac": true,
+      "hide_arp": true,
+      "hide_lan": false,
+      "hide_ports": [7890, 7891, 10808, 10809],
+      "hide_proxy": false
     }
   }
 }

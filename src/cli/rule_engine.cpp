@@ -79,6 +79,21 @@ bool parse_rule_json_file(const std::wstring& path, RuleDocument& doc, std::stri
             if (const auto* r_obj = res->get("registry"); r_obj && r_obj->is_object()) {
                 read_string_array(r_obj, "hide", doc.reg_hide);
             }
+            if (const auto* n_obj = res->get("network"); n_obj && n_obj->is_object()) {
+                read_string_array(n_obj, "hide_adapters", doc.net_hide_adapters);
+                if (const auto* v = n_obj->get("mask_mac"); v && v->is_bool()) doc.net_mask_mac = v->as_bool();
+                if (const auto* v = n_obj->get("hide_arp"); v && v->is_bool()) doc.net_hide_arp = v->as_bool();
+                if (const auto* v = n_obj->get("hide_lan"); v && v->is_bool()) doc.net_hide_lan = v->as_bool();
+                if (const auto* v = n_obj->get("hide_proxy"); v && v->is_bool()) doc.net_hide_proxy = v->as_bool();
+                if (const auto* pa = n_obj->get("hide_ports"); pa && pa->is_array()) {
+                    for (const auto& item : pa->as_array()) {
+                        if (item.is_int()) {
+                            int64_t p = item.as_int();
+                            if (p >= 1 && p <= 65535) doc.net_hide_ports.push_back(static_cast<uint32_t>(p));
+                        }
+                    }
+                }
+            }
         }
         return true;
     } catch (const std::exception& e) {
@@ -233,6 +248,19 @@ bool append_doc_restrictions(const RuleDocument& doc, PolicyData& dst, std::stri
         if (!validate_and_append_reg_entry(s, dst.reg_hide_literals, dst.reg_hide_globs, dst.reg_hide_regexes, err_out))
             return false;
     }
+    for (const auto& s : doc.net_hide_adapters) {
+        if (!validate_and_append_proc_entry(s, dst.net_hide_adapter_globs, dst.net_hide_adapter_regexes, err_out))
+            return false;
+    }
+    if (doc.net_mask_mac) dst.net_flags |= kNetFlagMaskMac;
+    if (doc.net_hide_arp) dst.net_flags |= kNetFlagHideArp;
+    if (doc.net_hide_lan) dst.net_flags |= kNetFlagHideLan;
+    if (doc.net_hide_proxy) dst.net_flags |= kNetFlagHideProxy;
+    for (uint32_t port : doc.net_hide_ports) {
+        if (std::find(dst.net_hide_ports.begin(), dst.net_hide_ports.end(), port) == dst.net_hide_ports.end()) {
+            dst.net_hide_ports.push_back(port);
+        }
+    }
     return true;
 }
 
@@ -256,6 +284,14 @@ void merge_policy_restrictions(PolicyData& dst, const PolicyData& src) {
     append_unique_vec(dst.reg_hide_literals, src.reg_hide_literals);
     append_unique_vec(dst.reg_hide_globs, src.reg_hide_globs);
     append_unique_vec(dst.reg_hide_regexes, src.reg_hide_regexes);
+    dst.net_flags |= src.net_flags;
+    append_unique_vec(dst.net_hide_adapter_globs, src.net_hide_adapter_globs);
+    append_unique_vec(dst.net_hide_adapter_regexes, src.net_hide_adapter_regexes);
+    for (uint32_t port : src.net_hide_ports) {
+        if (std::find(dst.net_hide_ports.begin(), dst.net_hide_ports.end(), port) == dst.net_hide_ports.end()) {
+            dst.net_hide_ports.push_back(port);
+        }
+    }
 }
 
 bool resolve_extends_recursive(

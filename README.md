@@ -38,8 +38,9 @@ Instead of breaking apps by stripping elevation or trapping them inside heavy vi
 - **Whole-Directory & Regex Target Matching**: Target rules accept directory paths (recursively matching every valid non-DLL PE executable inside), exact paths, wildcards, `re:` regular expressions, and exclusion patterns.
 - **Native x64 + x86 Support**: Ships both `bridle_hook64.dll` and `bridle_hook32.dll` built from the same C++20 codebase.
 - **Full Process-Spawn Propagation**: Intercepts processes launched by a constrained target (including detached process groups and all four `x64↔x86` cross-architecture transitions) and pushes the same restriction policy down the chain.
-- **Fast Layered Filter Engine**: The injected DLL does zero JSON parsing and zero target matching. It receives a precompiled read-only policy blob and filters via a fast layered path (`empty check → literal prefix → iterative glob → precompiled regex`) with parent-directory pruning on `NtQueryDirectoryFile`.
-- **Incidental Audit Counting**: Counts blocked probes in memory only when an interception actually happens (recording exact process name, kind, target, and hit count), and atomically flushes to `stats/` on process exit.
+- **Four-Dimension Visibility Scoping**: Covers **Filesystem** (directory listing, open, attribute probes, 8.3 short paths), **Processes** (Toolhelp & Win11 PSAPI), **Registry** (enum, open, create probes, WOW64 redirection), and **Local Network Environment** (virtual adapter hiding, MAC fingerprint masking, LAN ARP neighbor table hiding, consistent local port table & active `127.0.0.1` connect blocking, plus opt-in RFC1918 LAN scan & proxy hiding — without touching normal internet traffic).
+- **Late-Loaded DLL Hooking & Integrity Check**: Uses `LdrRegisterDllNotification` to hook `iphlpapi.dll` / `ws2_32.dll` / `winhttp.dll` if loaded dynamically after startup, and passively flags when hooked entry points are restored externally.
+- **Incidental Audit Counting**: Counts blocked probes in memory only when an interception actually happens (recording exact process name, kind, target, and hit count), lazily flushing every 5s during long-lived runs and atomically on process exit to `stats/`.
 - **Zero Kernel Driver, Zero Resident Service**: Uses standard Windows IFEO triggers; `bridle.exe` injects before OEP, detaches cleanly, and exits immediately.
 
 ---
@@ -99,6 +100,16 @@ Drop any `.json` file into `rules/`. A rule may optionally inherit shared restri
         "HKCU\\Software\\Telegram Desktop",
         "re:HKCU\\\\Software\\\\(Clash|V2Ray).*"
       ]
+    },
+    "network": {
+      "hide_adapters": [
+        "re:(wintun|wireguard|tailscale|clash|mihomo|vmware|vbox|hyper-v)"
+      ],
+      "mask_mac": true,
+      "hide_arp": true,
+      "hide_lan": false,
+      "hide_ports": [7890, 7891, 10808, 10809],
+      "hide_proxy": false
     }
   }
 }

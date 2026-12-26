@@ -421,6 +421,16 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
                     <textarea id="appExtraReg" style="min-height:54px"></textarea>
                   </div>
                 </div>
+                <div class="row" style="margin-bottom:12px;gap:18px">
+                  <label class="row" style="font-size:12.5px">
+                    <span class="switch"><input type="checkbox" id="appNetHideProxy"><span class="slider"></span></span>
+                    隐藏系统代理配置（仅直连软件建议开启）
+                  </label>
+                  <label class="row" style="font-size:12.5px">
+                    <span class="switch"><input type="checkbox" id="appNetHideLan"><span class="slider"></span></span>
+                    阻止局域网主动扫描（放行网关与 DNS）
+                  </label>
+                </div>
                 <div class="between">
                   <span class="hint">对应文件：<span class="mono" id="appFileHint"></span></span>
                   <button class="btn btn-sm btn-danger" id="btnDeleteApp">删除此软件配置</button>
@@ -441,6 +451,9 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
     </section>
 
     <!-- 3. Templates (HMA-OSS Template Manage style) -->
+)BRIDLE_HTML";
+
+    static constexpr const char* kHtml2 = R"BRIDLE_HTML(
     <section class="page page-split" id="page-templates">
       <div class="split">
         <div class="list-col">
@@ -463,19 +476,62 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
                 <button class="subtab active" data-sub="fs">隐藏文件 / 目录</button>
                 <button class="subtab" data-sub="proc">隐藏进程</button>
                 <button class="subtab" data-sub="reg">隐藏注册表</button>
+                <button class="subtab" data-sub="net">网络画像</button>
               </div>
 
-              <div id="tplQuickBar" style="margin-bottom:10px">
-                <div class="hint" style="margin-bottom:6px">常用隐私项一键勾选：</div>
-                <div class="chips" id="tplQuickChips"></div>
+              <div id="tplStdPane">
+                <div id="tplQuickBar" style="margin-bottom:10px">
+                  <div class="hint" style="margin-bottom:6px">常用隐私项一键勾选：</div>
+                  <div class="chips" id="tplQuickChips"></div>
+                </div>
+
+                <div id="tplItemsList"></div>
+
+                <div class="row" style="margin-top:12px">
+                  <input type="text" id="tplAddInput" placeholder="输入路径、通配符或 re:正则..." style="flex:1">
+                  <button class="btn btn-sm" id="btnTplPickDir">选目录</button>
+                  <button class="btn btn-sm btn-primary" id="btnTplAddItem">添加</button>
+                </div>
               </div>
 
-              <div id="tplItemsList"></div>
+              <div id="tplNetPane" style="display:none">
+                <div class="setting-row" id="rowMaskMac">
+                  <div><div>脱敏真实 MAC 地址</div><div class="hint">保留主网卡联网能力，将 MAC 替换为占位值，消除硬件指纹</div></div>
+                  <label class="switch"><input type="checkbox" id="tplMaskMac"><span class="slider"></span></label>
+                </div>
+                <div class="setting-row" id="rowHideArp">
+                  <div><div>隐藏局域网 ARP 邻居表</div><div class="hint">阻止通过 ARP 缓存枚举同网段 / 同机房在线主机</div></div>
+                  <label class="switch"><input type="checkbox" id="tplHideArp"><span class="slider"></span></label>
+                </div>
+                <div class="setting-row" id="rowHideLan">
+                  <div><div>阻止局域网私有网段主动扫描</div><div class="hint">拦截 RFC1918 私有网段探测与 ICMP Ping（自动放行默认网关与 DNS）</div></div>
+                  <label class="switch"><input type="checkbox" id="tplHideLan"><span class="slider"></span></label>
+                </div>
+                <div class="setting-row" id="rowHideProxy">
+                  <div><div>隐藏系统代理与代理环境变量</div><div class="hint">隐藏 WinHTTP 代理配置与 HTTP_PROXY 等变量（需走代理的软件请勿开启）</div></div>
+                  <label class="switch"><input type="checkbox" id="tplHideProxy"><span class="slider"></span></label>
+                </div>
 
-              <div class="row" style="margin-top:12px">
-                <input type="text" id="tplAddInput" placeholder="输入路径、通配符或 re:正则..." style="flex:1">
-                <button class="btn btn-sm" id="btnTplPickDir">选目录</button>
-                <button class="btn btn-sm btn-primary" id="btnTplAddItem">添加</button>
+                <div style="margin-top:14px">
+                  <div class="between" style="margin-bottom:6px">
+                    <label class="sec-title" style="margin:0">隐藏虚拟 / 代理网卡（支持 re: 正则）</label>
+                    <button class="btn btn-sm" id="btnQuickVirtNic">+ 常见虚拟/代理网卡</button>
+                  </div>
+                  <div id="tplAdaptersList"></div>
+                  <div class="row" style="margin-top:6px">
+                    <input type="text" id="tplAddAdapterInput" placeholder="例如 re:(wintun|wireguard|clash|vmware)" style="flex:1">
+                    <button class="btn btn-sm btn-primary" id="btnTplAddAdapter">添加</button>
+                  </div>
+                </div>
+
+                <div style="margin-top:14px">
+                  <label class="sec-title">隐藏本机端口（同步拦截端口表枚举与 127.0.0.1 主动探测）</label>
+                  <div class="chips" id="tplPortChips"></div>
+                  <div class="row" style="margin-top:6px">
+                    <input type="text" id="tplAddPortInput" placeholder="输入端口号，如 7890" style="max-width:180px">
+                    <button class="btn btn-sm btn-primary" id="btnTplAddPort">添加端口</button>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -859,6 +915,8 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
     document.getElementById('appExtraFs').value = (curApp.fs_hide || []).join('\n');
     document.getElementById('appExtraProc').value = (curApp.proc_hide || []).join('\n');
     document.getElementById('appExtraReg').value = (curApp.reg_hide || []).join('\n');
+    document.getElementById('appNetHideProxy').checked = !!curApp.net_hide_proxy;
+    document.getElementById('appNetHideLan').checked = !!curApp.net_hide_lan;
     document.getElementById('appFileHint').textContent = 'rules/' + curApp.id + '.json';
     document.getElementById('appAdv').open = false;
     renderAppTargets();
@@ -891,6 +949,8 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
     curApp.fs_hide = splitLines(document.getElementById('appExtraFs').value);
     curApp.proc_hide = splitLines(document.getElementById('appExtraProc').value);
     curApp.reg_hide = splitLines(document.getElementById('appExtraReg').value);
+    curApp.net_hide_proxy = document.getElementById('appNetHideProxy').checked;
+    curApp.net_hide_lan = document.getElementById('appNetHideLan').checked;
     if (!curApp.target_include || curApp.target_include.length === 0) {
       toast('请至少保留一个目标目录或程序', 'err');
       return;
@@ -937,7 +997,58 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
     });
   }
 
+  function renderTplNetPane() {
+    if (!curTpl) return;
+    document.getElementById('tplMaskMac').checked = !!curTpl.net_mask_mac;
+    document.getElementById('tplHideArp').checked = !!curTpl.net_hide_arp;
+    document.getElementById('tplHideLan').checked = !!curTpl.net_hide_lan;
+    document.getElementById('tplHideProxy').checked = !!curTpl.net_hide_proxy;
+
+    const aBox = document.getElementById('tplAdaptersList');
+    clearEl(aBox);
+    const adpts = curTpl.net_hide_adapters || [];
+    if (!adpts.length) {
+      aBox.appendChild(mk('div', 'hint', '暂未配置隐藏网卡'));
+    } else {
+      adpts.forEach((v, idx) => {
+        const row = mk('div', 'item-row');
+        const left = mk('div', 'row');
+        left.style.flex = '1';
+        if (/^re:/i.test(v)) left.appendChild(mk('span', 'pill pill-warn', '正则'));
+        left.appendChild(mk('span', 'mono', v));
+        row.appendChild(left);
+        const del = mk('button', 'icon-del', '×');
+        del.addEventListener('click', () => { adpts.splice(idx, 1); renderTplNetPane(); });
+        row.appendChild(del);
+        aBox.appendChild(row);
+      });
+    }
+
+    const pBox = document.getElementById('tplPortChips');
+    clearEl(pBox);
+    const ports = curTpl.net_hide_ports || [];
+    const presets = [7890, 7891, 10808, 10809, 22, 3306];
+    const allPorts = Array.from(new Set([...presets, ...ports])).sort((a, b) => a - b);
+    allPorts.forEach(p => {
+      const on = ports.includes(p);
+      const ch = mk('span', 'chip' + (on ? ' on' : ''), ':' + p);
+      ch.addEventListener('click', () => {
+        const i = ports.indexOf(p);
+        if (i >= 0) ports.splice(i, 1);
+        else ports.push(p);
+        curTpl.net_hide_ports = ports;
+        renderTplNetPane();
+      });
+      pBox.appendChild(ch);
+    });
+  }
+
   function renderTplItems() {
+    const isNet = tplSub === 'net';
+    document.getElementById('tplStdPane').style.display = isNet ? 'none' : 'block';
+    document.getElementById('tplNetPane').style.display = isNet ? 'block' : 'none';
+    if (isNet) { renderTplNetPane(); return; }
+
     const qBar = document.getElementById('tplQuickBar');
     const pickBtn = document.getElementById('btnTplPickDir');
     const inp = document.getElementById('tplAddInput');
@@ -993,6 +1104,8 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
     curTpl.fs_hide = curTpl.fs_hide || [];
     curTpl.proc_hide = curTpl.proc_hide || [];
     curTpl.reg_hide = curTpl.reg_hide || [];
+    curTpl.net_hide_adapters = curTpl.net_hide_adapters || [];
+    curTpl.net_hide_ports = curTpl.net_hide_ports || [];
     document.getElementById('tplName').value = curTpl.name || curTpl.id;
     document.getElementById('tplFileHint').textContent = 'rules/' + curTpl.id + '.json';
     renderTplList();
@@ -1005,6 +1118,10 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
     curTpl.enabled = true;
     curTpl.target_include = [];
     curTpl.target_exclude = [];
+    curTpl.net_mask_mac = document.getElementById('tplMaskMac').checked;
+    curTpl.net_hide_arp = document.getElementById('tplHideArp').checked;
+    curTpl.net_hide_lan = document.getElementById('tplHideLan').checked;
+    curTpl.net_hide_proxy = document.getElementById('tplHideProxy').checked;
     try {
       const res = await rpc('saveRule', curTpl);
       if (alsoApply) {
@@ -1053,12 +1170,16 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
       evs.forEach(ev => {
         const tr = mk('tr');
         const tdK = mk('td');
-        const kcls = ev.kind === 'fs' ? 'pill-accent' : (ev.kind === 'proc' ? 'pill-warn' : 'pill-muted');
-        tdK.appendChild(mk('span', 'pill ' + kcls, (ev.kind || '').toUpperCase()));
+        const isWarn = ev.kind === 'warn';
+        const kcls = isWarn ? 'pill-err' : (ev.kind === 'fs' ? 'pill-accent' : (ev.kind === 'proc' ? 'pill-warn' : 'pill-muted'));
+        tdK.appendChild(mk('span', 'pill ' + kcls, isWarn ? '告警' : (ev.kind || '').toUpperCase()));
         tr.appendChild(tdK);
         tr.appendChild(mk('td', 'mono', ev.proc || '-'));
         tr.appendChild(mk('td', '', 'x' + ev.count));
-        tr.appendChild(mk('td', 'mono', ev.target));
+        const desc = (isWarn && ev.target === 'hook_removed')
+          ? ('目标进程 ' + (ev.proc || 'unknown') + ' 的 HOOK 被摘除')
+          : ev.target;
+        tr.appendChild(mk('td', isWarn ? '' : 'mono', desc));
         tb.appendChild(tr);
       });
       tbl.appendChild(tb);
@@ -1111,6 +1232,9 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
   }
 
   /* -------- Event bindings -------- */
+)BRIDLE_HTML";
+
+    static constexpr const char* kJs4 = R"BRIDLE_HTML(
   document.getElementById('btnOpenRulesDir').addEventListener('click', () => rpc('openRulesDir'));
   document.getElementById('btnRefresh').addEventListener('click', () => refreshAll().then(() => toast('已刷新', 'ok')));
   document.getElementById('btnApply').addEventListener('click', async () => {
@@ -1190,6 +1314,36 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
       renderTplItems();
     }
   });
+  document.getElementById('tplMaskMac').addEventListener('change', (e) => { if (curTpl) curTpl.net_mask_mac = e.target.checked; });
+  document.getElementById('tplHideArp').addEventListener('change', (e) => { if (curTpl) curTpl.net_hide_arp = e.target.checked; });
+  document.getElementById('tplHideLan').addEventListener('change', (e) => { if (curTpl) curTpl.net_hide_lan = e.target.checked; });
+  document.getElementById('tplHideProxy').addEventListener('change', (e) => { if (curTpl) curTpl.net_hide_proxy = e.target.checked; });
+  document.getElementById('btnQuickVirtNic').addEventListener('click', () => {
+    if (!curTpl) return;
+    const pat = 're:(wintun|wireguard|tailscale|clash|mihomo|vmware|vbox|tap-windows|hyper-v)';
+    if (!curTpl.net_hide_adapters.includes(pat)) curTpl.net_hide_adapters.push(pat);
+    renderTplNetPane();
+  });
+  document.getElementById('btnTplAddAdapter').addEventListener('click', () => {
+    const inp = document.getElementById('tplAddAdapterInput');
+    const v = inp.value.trim();
+    if (v && curTpl && !curTpl.net_hide_adapters.includes(v)) {
+      curTpl.net_hide_adapters.push(v);
+      inp.value = '';
+      renderTplNetPane();
+    }
+  });
+  document.getElementById('btnTplAddPort').addEventListener('click', () => {
+    const inp = document.getElementById('tplAddPortInput');
+    const p = parseInt(inp.value.trim(), 10);
+    if (p >= 1 && p <= 65535 && curTpl) {
+      if (!curTpl.net_hide_ports.includes(p)) curTpl.net_hide_ports.push(p);
+      inp.value = '';
+      renderTplNetPane();
+    } else {
+      toast('请输入 1~65535 的有效端口号', 'err');
+    }
+  });
   document.getElementById('btnSaveTpl').addEventListener('click', () => saveCurrentTpl(false));
   document.getElementById('btnSaveApplyTpl').addEventListener('click', () => saveCurrentTpl(true));
   document.getElementById('btnDeleteTpl').addEventListener('click', async () => {
@@ -1261,9 +1415,11 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
     s.reserve(40960);
     s += kCss;
     s += kHtml;
+    s += kHtml2;
     s += kJs1;
     s += kJs2;
     s += kJs3;
+    s += kJs4;
     return s;
 }
 

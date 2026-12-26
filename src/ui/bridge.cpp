@@ -301,10 +301,36 @@ std::string CoreBridge::handle_message(const std::string& req_json) {
             json::Object reg_obj;
             reg_obj["hide"] = make_str_array(payload->get("reg_hide"));
 
+            json::Object net_obj;
+            auto adapters_arr = make_str_array(payload->get("net_hide_adapters"));
+            json::Array ports_arr;
+            if (const auto* pa = payload->get("net_hide_ports"); pa && pa->is_array()) {
+                for (const auto& it : pa->as_array()) {
+                    if (it.is_int() && it.as_int() >= 1 && it.as_int() <= 65535) {
+                        ports_arr.emplace_back(it.as_int());
+                    }
+                }
+            }
+            bool mask_mac = false, hide_arp = false, hide_lan = false, hide_proxy = false;
+            if (const auto* v = payload->get("net_mask_mac"); v && v->is_bool()) mask_mac = v->as_bool();
+            if (const auto* v = payload->get("net_hide_arp"); v && v->is_bool()) hide_arp = v->as_bool();
+            if (const auto* v = payload->get("net_hide_lan"); v && v->is_bool()) hide_lan = v->as_bool();
+            if (const auto* v = payload->get("net_hide_proxy"); v && v->is_bool()) hide_proxy = v->as_bool();
+            bool has_net = !adapters_arr.empty() || !ports_arr.empty() || mask_mac || hide_arp || hide_lan || hide_proxy;
+            if (has_net) {
+                net_obj["hide_adapters"] = std::move(adapters_arr);
+                net_obj["hide_ports"] = std::move(ports_arr);
+                net_obj["mask_mac"] = mask_mac;
+                net_obj["hide_arp"] = hide_arp;
+                net_obj["hide_lan"] = hide_lan;
+                net_obj["hide_proxy"] = hide_proxy;
+            }
+
             json::Object res_obj;
             res_obj["fs"] = std::move(fs_obj);
             res_obj["process"] = std::move(proc_obj);
             res_obj["registry"] = std::move(reg_obj);
+            if (has_net) res_obj["network"] = std::move(net_obj);
             doc["restrict"] = std::move(res_obj);
 
             std::string dumped = json::dump(json::Value(std::move(doc)), 2) + "\n";

@@ -14,7 +14,12 @@ namespace bridle {
 // ABI-independent binary policy blob pushed from bridle.exe to bridle_hook64.dll / bridle_hook32.dll.
 // Contains ONLY restriction clauses and runtime metadata — zero target-matching rules.
 constexpr uint32_t kPolicyBlobMagic = 0x50445242; // 'BRDP'
-constexpr uint32_t kPolicyBlobVersion = 2;
+constexpr uint32_t kPolicyBlobVersion = 3;
+
+constexpr uint32_t kNetFlagMaskMac = 1u << 0;
+constexpr uint32_t kNetFlagHideArp = 1u << 1;
+constexpr uint32_t kNetFlagHideLan = 1u << 2;
+constexpr uint32_t kNetFlagHideProxy = 1u << 3;
 
 struct PolicyData {
     std::wstring rule_label;      // Matched rule name(s) for stats file grouping
@@ -41,10 +46,22 @@ struct PolicyData {
     std::vector<std::wstring> reg_hide_globs;
     std::vector<std::wstring> reg_hide_regexes;
 
+    // Local network environment & fingerprint restrictions
+    uint32_t net_flags{0};
+    std::vector<std::wstring> net_hide_adapter_globs;
+    std::vector<std::wstring> net_hide_adapter_regexes;
+    std::vector<uint32_t> net_hide_ports;
+
+    bool has_net_restriction() const {
+        return net_flags != 0 || !net_hide_adapter_globs.empty() ||
+               !net_hide_adapter_regexes.empty() || !net_hide_ports.empty();
+    }
+
     bool has_any_restriction() const {
         return !fs_hide_literals.empty() || !fs_hide_globs.empty() || !fs_hide_regexes.empty() ||
                !proc_hide_globs.empty() || !proc_hide_regexes.empty() ||
-               !reg_hide_literals.empty() || !reg_hide_globs.empty() || !reg_hide_regexes.empty();
+               !reg_hide_literals.empty() || !reg_hide_globs.empty() || !reg_hide_regexes.empty() ||
+               has_net_restriction();
     }
 };
 
@@ -76,6 +93,11 @@ inline void write_vec(std::vector<uint8_t>& buf, const std::vector<std::wstring>
     for (const auto& s : vec) write_wstr(buf, s);
 }
 
+inline void write_u32_vec(std::vector<uint8_t>& buf, const std::vector<uint32_t>& vec) {
+    write_u32(buf, static_cast<uint32_t>(vec.size()));
+    for (uint32_t v : vec) write_u32(buf, v);
+}
+
 } // namespace detail
 
 inline std::vector<uint8_t> serialize_policy_blob(const PolicyData& p) {
@@ -99,6 +121,10 @@ inline std::vector<uint8_t> serialize_policy_blob(const PolicyData& p) {
     detail::write_vec(buf, p.reg_hide_literals);
     detail::write_vec(buf, p.reg_hide_globs);
     detail::write_vec(buf, p.reg_hide_regexes);
+    detail::write_u32(buf, p.net_flags);
+    detail::write_vec(buf, p.net_hide_adapter_globs);
+    detail::write_vec(buf, p.net_hide_adapter_regexes);
+    detail::write_u32_vec(buf, p.net_hide_ports);
 
     PolicyBlobHeader hdr{};
     hdr.magic = kPolicyBlobMagic;
@@ -151,6 +177,19 @@ inline bool deserialize_policy_blob(const void* data, PolicyData& out) {
         return true;
     };
 
+    auto read_u32_vec = [&](std::vector<uint32_t>& vec) -> bool {
+        uint32_t count = 0;
+        if (!read_u32(count) || count > 65536u) return false;
+        vec.clear();
+        vec.reserve(count);
+        for (uint32_t i = 0; i < count; ++i) {
+            uint32_t v = 0;
+            if (!read_u32(v)) return false;
+            vec.push_back(v);
+        }
+        return true;
+    };
+
     return read_wstr(out.rule_label) &&
            read_wstr(out.bridle_exe_path) &&
            read_wstr(out.hook64_dll_path) &&
@@ -166,7 +205,11 @@ inline bool deserialize_policy_blob(const void* data, PolicyData& out) {
            read_vec(out.proc_hide_regexes) &&
            read_vec(out.reg_hide_literals) &&
            read_vec(out.reg_hide_globs) &&
-           read_vec(out.reg_hide_regexes);
+           read_vec(out.reg_hide_regexes) &&
+           read_u32(out.net_flags) &&
+           read_vec(out.net_hide_adapter_globs) &&
+           read_vec(out.net_hide_adapter_regexes) &&
+           read_u32_vec(out.net_hide_ports);
 }
 
 // High-speed 3-tier filter engine compiled once at BridleInit().
@@ -181,11 +224,17 @@ public:
         proc_hide_globs_ = p.proc_hide_globs;
         reg_hide_literals_ = p.reg_hide_literals;
         reg_hide_globs_ = p.reg_hide_globs;
+        net_flags_ = p.net_flags;
+        net_hide_adapter_globs_ = p.net_hide_adapter_globs;
+        net_hide_ports_ = p.net_hide_ports;
+        std::sort(net_hide_ports_.begin(), net_hide_ports_.end());
+        net_hide_ports_.erase(std::unique(net_hide_ports_.begin(), net_hide_ports_.end()), net_hide_ports_.end());
 
         compile_regex_list(p.fs_hide_regexes, fs_hide_regexes_);
         compile_regex_list(p.fs_allow_regexes, fs_allow_regexes_);
         compile_regex_list(p.proc_hide_regexes, proc_hide_regexes_);
         compile_regex_list(p.reg_hide_regexes, reg_hide_regexes_);
+        compile_regex_list(p.net_hide_adapter_regexes, net_hide_adapter_regexes_);
     }
 
     bool has_fs_rules() const {
@@ -198,6 +247,33 @@ public:
 
     bool has_reg_rules() const {
         return !reg_hide_literals_.empty() || !reg_hide_globs_.empty() || !reg_hide_regexes_.empty();
+    }
+
+    bool has_net_rules() const {
+        return net_flags_ != 0 || !net_hide_adapter_globs_.empty() ||
+               !net_hide_adapter_regexes_.empty() || !net_hide_ports_.empty();
+    }
+
+    bool net_mask_mac() const { return (net_flags_ & kNetFlagMaskMac) != 0; }
+    bool net_hide_arp() const { return (net_flags_ & kNetFlagHideArp) != 0; }
+    bool net_hide_lan() const { return (net_flags_ & kNetFlagHideLan) != 0; }
+    bool net_hide_proxy() const { return (net_flags_ & kNetFlagHideProxy) != 0; }
+    bool has_adapter_rules() const {
+        return net_mask_mac() || !net_hide_adapter_globs_.empty() || !net_hide_adapter_regexes_.empty();
+    }
+    bool has_port_rules() const { return !net_hide_ports_.empty(); }
+
+    bool is_adapter_hidden(std::wstring_view text) const {
+        if (text.empty()) return false;
+        for (const auto& gl : net_hide_adapter_globs_) {
+            if (wildcard_match(gl, text)) return true;
+        }
+        return match_any_regex(net_hide_adapter_regexes_, text);
+    }
+
+    bool is_port_hidden(uint16_t port) const {
+        if (port == 0 || net_hide_ports_.empty()) return false;
+        return std::binary_search(net_hide_ports_.begin(), net_hide_ports_.end(), static_cast<uint32_t>(port));
     }
 
     // Fast directory-level pruning for NtQueryDirectoryFile:
@@ -316,6 +392,11 @@ private:
     std::vector<std::wstring> reg_hide_literals_;
     std::vector<std::wstring> reg_hide_globs_;
     std::vector<std::wregex> reg_hide_regexes_;
+
+    uint32_t net_flags_{0};
+    std::vector<std::wstring> net_hide_adapter_globs_;
+    std::vector<std::wregex> net_hide_adapter_regexes_;
+    std::vector<uint32_t> net_hide_ports_;
 };
 
 } // namespace bridle

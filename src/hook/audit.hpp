@@ -1,10 +1,12 @@
 #pragma once
 
 #include <windows.h>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <mutex>
 #include <sstream>
 #include <string>
@@ -24,7 +26,7 @@ struct AuditCounter {
 };
 
 // Lightweight in-memory aggregator: records ONLY when an interception occurs,
-// and flushes atomically to stats/<rule>.json once on process exit.
+// lazily flushes at most once every 5s during long-lived runs, and flushes once on process exit.
 class AuditLog {
 public:
     void init(const std::wstring& rule_label, const std::wstring& self_proc, const std::wstring& stats_path) {
@@ -33,27 +35,65 @@ public:
         self_proc_ = wide_to_utf8(self_proc);
         stats_path_ = stats_path;
         enabled_ = !stats_path_.empty();
+        last_flush_ms_.store(now_ms(), std::memory_order_relaxed);
     }
 
-    void record(const char* kind, std::wstring_view target) {
+    void set_before_flush_check(std::function<void()> fn) {
+        std::lock_guard<std::mutex> lk(mu_);
+        before_flush_ = std::move(fn);
+    }
+
+    void record(const char* kind, std::wstring_view target, bool immediate_flush = false) {
         if (!enabled_) return;
         std::string t = wide_to_utf8(target);
         std::string key = std::string(kind) + "|" + self_proc_ + "|" + t;
-        int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                             std::chrono::system_clock::now().time_since_epoch())
-                             .count();
-        std::lock_guard<std::mutex> lk(mu_);
-        auto it = counts_.find(key);
-        if (it == counts_.end()) {
-            if (counts_.size() >= 4096) return;
-            counts_.emplace(std::move(key), AuditCounter{kind, self_proc_, std::move(t), 1, now_ms});
-        } else {
-            it->second.count += 1;
-            it->second.last_ms = now_ms;
+        int64_t ts = now_ms();
+        bool should_flush = immediate_flush;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            auto it = counts_.find(key);
+            if (it == counts_.end()) {
+                if (counts_.size() < 4096) {
+                    counts_.emplace(std::move(key), AuditCounter{kind, self_proc_, std::move(t), 1, ts});
+                }
+            } else {
+                it->second.count += 1;
+                it->second.last_ms = ts;
+            }
+            if (!should_flush && (ts - last_flush_ms_.load(std::memory_order_relaxed)) >= 5000) {
+                should_flush = true;
+            }
+        }
+        if (should_flush && !flushing_.exchange(true, std::memory_order_acq_rel)) {
+            if (!immediate_flush) {
+                std::function<void()> chk;
+                {
+                    std::lock_guard<std::mutex> lk(mu_);
+                    chk = before_flush_;
+                }
+                if (chk) chk();
+            }
+            flush_locked_guard();
+            flushing_.store(false, std::memory_order_release);
         }
     }
 
     void flush() {
+        if (!flushing_.exchange(true, std::memory_order_acq_rel)) {
+            flush_locked_guard();
+            flushing_.store(false, std::memory_order_release);
+        }
+    }
+
+private:
+    static int64_t now_ms() {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(
+                   std::chrono::system_clock::now().time_since_epoch())
+            .count();
+    }
+
+    void flush_locked_guard() {
+        last_flush_ms_.store(now_ms(), std::memory_order_relaxed);
         std::unordered_map<std::string, AuditCounter> snap;
         std::wstring path;
         std::string rule_label;
@@ -107,7 +147,7 @@ public:
             json::Array events;
             events.reserve(merged.size());
             for (const auto& [_, rec] : merged) {
-                total += rec.count;
+                if (rec.kind != "warn") total += rec.count;
                 json::Object obj;
                 obj["kind"] = rec.kind;
                 obj["proc"] = rec.proc;
@@ -147,6 +187,9 @@ public:
 private:
     std::mutex mu_;
     bool enabled_{false};
+    std::atomic<bool> flushing_{false};
+    std::atomic<int64_t> last_flush_ms_{0};
+    std::function<void()> before_flush_;
     std::string rule_label_;
     std::string self_proc_;
     std::wstring stats_path_;

@@ -26,6 +26,13 @@ struct RuleDocument {
     std::vector<std::string> fs_allow;
     std::vector<std::string> proc_hide;
     std::vector<std::string> reg_hide;
+
+    std::vector<std::string> net_hide_adapters;
+    std::vector<uint32_t> net_hide_ports;
+    bool net_mask_mac{false};
+    bool net_hide_arp{false};
+    bool net_hide_lan{false};
+    bool net_hide_proxy{false};
 };
 
 enum class TargetPatternKind {
