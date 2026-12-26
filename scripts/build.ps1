@@ -11,14 +11,17 @@ if (-not (Test-Path $Cmake)) {
     $Cmake = "cmake"
 }
 
+# Let CMake auto-detect the installed Visual Studio generator (works on VS 2022, VS 2026, and GitHub Actions)
+$env:CMAKE_GENERATOR = $null
+
 Write-Host "==> Configuring & building x64 ($Config)..."
-& $Cmake -S $Root -B (Join-Path $Root "build\x64") -G "Visual Studio 17 2022" -A x64
+& $Cmake -S $Root -B (Join-Path $Root "build\x64") -A x64
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & $Cmake --build (Join-Path $Root "build\x64") --config $Config --parallel
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Write-Host "==> Configuring & building x86 / Win32 ($Config)..."
-& $Cmake -S $Root -B (Join-Path $Root "build\x86") -G "Visual Studio 17 2022" -A Win32
+& $Cmake -S $Root -B (Join-Path $Root "build\x86") -A Win32
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & $Cmake --build (Join-Path $Root "build\x86") --config $Config --parallel
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
