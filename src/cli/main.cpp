@@ -9,6 +9,7 @@
 #include "cli/ifeo.hpp"
 #include "cli/rule_engine.hpp"
 #include "common/inject.hpp"
+#include "common/mini_json.hpp"
 #include "common/path_util.hpp"
 #include "common/policy.hpp"
 
@@ -232,18 +233,55 @@ int handle_inject_child(
     return ok ? 0 : 3;
 }
 
+bridle::json::Array str_vec_to_json(const std::vector<std::string>& v) {
+    bridle::json::Array a;
+    a.reserve(v.size());
+    for (const auto& s : v) a.emplace_back(s);
+    return a;
+}
+
+bridle::json::Array wstr_vec_to_json(const std::vector<std::wstring>& v) {
+    bridle::json::Array a;
+    a.reserve(v.size());
+    for (const auto& s : v) a.emplace_back(bridle::wide_to_utf8(s));
+    return a;
+}
+
+bridle::json::Array stats_to_json(const std::vector<bridle::cli::RuleStats>& all) {
+    bridle::json::Array arr;
+    for (const auto& rs : all) {
+        bridle::json::Object obj;
+        obj["rule"] = rs.rule;
+        obj["total_blocked"] = static_cast<int64_t>(rs.total_blocked);
+        bridle::json::Array evs;
+        for (const auto& ev : rs.events) {
+            bridle::json::Object eo;
+            eo["kind"] = ev.kind;
+            eo["proc"] = ev.proc;
+            eo["target"] = ev.target;
+            eo["count"] = static_cast<int64_t>(ev.count);
+            eo["last_ms"] = ev.last_ms;
+            evs.emplace_back(std::move(eo));
+        }
+        obj["events"] = std::move(evs);
+        arr.emplace_back(std::move(obj));
+    }
+    return arr;
+}
+
 void print_usage() {
     print_utf8(
         "Bridle v0.2.0 - Rule-Driven Windows Privacy Boundary (x64 + x86)\n\n"
         "Usage:\n"
+        "  bridle status [--json]                                Show full rules, IFEO diff, and stats summary\n"
         "  bridle apply [--dry-run]                              Sync IFEO triggers with rules/*.json\n"
         "  bridle reset                                          Remove all IFEO triggers created by Bridle\n"
-        "  bridle validate [<file.json>]                         Validate rules, regexes, and target PEs\n"
-        "  bridle explain <exe> [--fs <p>] [--proc <n>] [--reg <k>]\n"
+        "  bridle validate [<file.json>] [--json]                Validate rules, regexes, and target PEs\n"
+        "  bridle explain <exe> [--fs <p>] [--proc <n>] [--reg <k>] [--json]\n"
         "                                                        Simulate rule matching for an executable\n"
         "  bridle run [--rule <file.json>] [--wait] <exe> [args...]\n"
         "                                                        Launch an executable directly under rules\n"
-        "  bridle stats [<rule_id>] [--clear]                    Show or clear interception statistics\n"
+        "  bridle stats [<rule_id>] [--clear] [--json]           Show or clear interception statistics\n"
         "  bridle --version\n\n"
         "Rules live in <bridle.exe dir>\\rules\\*.json (override root with BRIDLE_HOME).\n");
 }
@@ -262,19 +300,16 @@ int wmain(int argc, wchar_t* argv[]) {
         return 0;
     }
 
-    std::wstring cmd = argv[1];
-
-    // Internal IFEO dispatcher entry
-    if (cmd == L"--ifeo-launch") {
+    // Internal entries bypass --json flag stripping so original target args stay untouched.
+    std::wstring first = argv[1];
+    if (first == L"--ifeo-launch") {
         if (argc < 3) return 1;
         std::wstring target = argv[2];
         std::vector<std::wstring> rest;
         for (int i = 3; i < argc; ++i) rest.emplace_back(argv[i]);
         return launch_target(self_exe, self_dir, home_dir, target, rest, L"", /*wait=*/false, /*quiet=*/true);
     }
-
-    // Internal x86 -> x64 cross-arch child injection helper
-    if (cmd == L"--inject-child") {
+    if (first == L"--inject-child") {
         if (argc < 6) return 1;
         DWORD pid = static_cast<DWORD>(_wtoi(argv[2]));
         DWORD tid = static_cast<DWORD>(_wtoi(argv[3]));
@@ -283,8 +318,34 @@ int wmain(int argc, wchar_t* argv[]) {
         return handle_inject_child(self_dir, pid, tid, shm, keep_susp);
     }
 
+    // Parse optional global --json flag (except after `run` where args belong to the target).
+    bool json_mode = false;
+    std::vector<std::wstring> args;
+    for (int i = 1; i < argc; ++i) {
+        std::wstring a = argv[i];
+        bool in_run = !args.empty() && args[0] == L"run";
+        if (!in_run && a == L"--json") {
+            json_mode = true;
+        } else {
+            args.push_back(std::move(a));
+        }
+    }
+    if (args.empty()) {
+        print_usage();
+        return 0;
+    }
+
+    std::wstring cmd = args[0];
+
     if (cmd == L"--version" || cmd == L"-v") {
-        print_utf8("Bridle 0.2.0 (x64 + x86)\n");
+        if (json_mode) {
+            bridle::json::Object o;
+            o["version"] = "0.2.0";
+            o["arch"] = "x64+x86";
+            print_utf8(bridle::json::dump(bridle::json::Value(std::move(o)), 2) + "\n");
+        } else {
+            print_utf8("Bridle 0.2.0 (x64 + x86)\n");
+        }
         return 0;
     }
 
@@ -293,15 +354,124 @@ int wmain(int argc, wchar_t* argv[]) {
         return 0;
     }
 
+    if (cmd == L"status") {
+        bridle::cli::RuleSet rs;
+        std::vector<std::string> errs;
+        rs.load_directory(rules_dir, errs);
+        auto rep = rs.discover_targets();
+
+        bridle::ifeo::ReconcilePlan plan;
+        std::wstring ifeo_err;
+        bridle::ifeo::reconcile(rep.unique_ifeo_names, self_exe, /*dry_run=*/true, plan, ifeo_err);
+
+        auto all_stats = bridle::cli::load_stats(stats_dir, L"");
+        std::wstring hook64 = (fs::path(self_dir) / L"bridle_hook64.dll").wstring();
+        std::wstring hook32 = (fs::path(self_dir) / L"bridle_hook32.dll").wstring();
+
+        size_t n64 = 0, n32 = 0;
+        for (const auto& ex : rep.executables) {
+            if (ex.arch == bridle::PeArch::X64) ++n64;
+            else if (ex.arch == bridle::PeArch::X86) ++n32;
+        }
+
+        if (json_mode) {
+            bridle::json::Object root;
+            root["ok"] = errs.empty();
+            root["version"] = "0.2.0";
+            root["home_dir"] = bridle::wide_to_utf8(home_dir);
+            root["rules_dir"] = bridle::wide_to_utf8(rules_dir);
+            root["stats_dir"] = bridle::wide_to_utf8(stats_dir);
+            root["hook64_present"] = fs::exists(fs::path(hook64));
+            root["hook32_present"] = fs::exists(fs::path(hook32));
+            root["errors"] = str_vec_to_json(errs);
+
+            bridle::json::Array rules_arr;
+            for (const auto& cr : rs.rules()) {
+                bridle::json::Object ro;
+                ro["id"] = cr.doc.id;
+                ro["file_path"] = bridle::wide_to_utf8(cr.doc.file_path);
+                ro["name"] = cr.doc.name;
+                ro["enabled"] = cr.doc.enabled;
+                ro["has_targets"] = cr.has_targets();
+                ro["extends"] = str_vec_to_json(cr.doc.extends);
+                ro["target_include"] = str_vec_to_json(cr.doc.target_include);
+                ro["target_exclude"] = str_vec_to_json(cr.doc.target_exclude);
+                ro["fs_hide"] = str_vec_to_json(cr.doc.fs_hide);
+                ro["fs_allow"] = str_vec_to_json(cr.doc.fs_allow);
+                ro["proc_hide"] = str_vec_to_json(cr.doc.proc_hide);
+                ro["reg_hide"] = str_vec_to_json(cr.doc.reg_hide);
+                rules_arr.emplace_back(std::move(ro));
+            }
+            root["rules"] = std::move(rules_arr);
+
+            bridle::json::Object disc;
+            disc["total"] = static_cast<int64_t>(rep.executables.size());
+            disc["x64"] = static_cast<int64_t>(n64);
+            disc["x86"] = static_cast<int64_t>(n32);
+            disc["warnings"] = str_vec_to_json(rep.warnings);
+            bridle::json::Array items;
+            for (const auto& ex : rep.executables) {
+                bridle::json::Object eo;
+                eo["path"] = bridle::wide_to_utf8(ex.full_path);
+                eo["basename"] = bridle::wide_to_utf8(ex.basename_lower);
+                eo["arch"] = arch_str(ex.arch);
+                eo["rule_id"] = ex.rule_id;
+                items.emplace_back(std::move(eo));
+            }
+            disc["items"] = std::move(items);
+            root["discovered"] = std::move(disc);
+
+            bridle::json::Object ifeo_obj;
+            ifeo_obj["to_add"] = wstr_vec_to_json(plan.to_add);
+            ifeo_obj["to_remove"] = wstr_vec_to_json(plan.to_remove);
+            ifeo_obj["unchanged"] = wstr_vec_to_json(plan.unchanged);
+            ifeo_obj["conflicts"] = wstr_vec_to_json(plan.conflicts);
+            root["ifeo"] = std::move(ifeo_obj);
+
+            root["stats"] = stats_to_json(all_stats);
+            print_utf8(bridle::json::dump(bridle::json::Value(std::move(root)), 2) + "\n");
+            return 0;
+        }
+
+        print_utf8("Bridle 0.2.0 | Rules: " + std::to_string(rs.rules().size()) +
+                   " | Targets: " + std::to_string(rep.executables.size()) +
+                   " (" + std::to_string(n64) + " x64, " + std::to_string(n32) + " x86)" +
+                   " | IFEO pending: +" + std::to_string(plan.to_add.size()) +
+                   " / -" + std::to_string(plan.to_remove.size()) +
+                   " (active: " + std::to_string(plan.unchanged.size()) + ")\n");
+        for (const auto& e : errs) print_err("ERROR: " + e + "\n");
+        return errs.empty() ? 0 : 1;
+    }
+
     if (cmd == L"validate") {
         bridle::cli::RuleSet rs;
         std::vector<std::string> errs;
         bool ok = false;
-        if (argc >= 3) {
-            ok = rs.load_single(argv[2], rules_dir, errs);
+        if (args.size() >= 2) {
+            ok = rs.load_single(args[1], rules_dir, errs);
         } else {
             ok = rs.load_directory(rules_dir, errs);
         }
+
+        if (json_mode) {
+            auto rep = ok ? rs.discover_targets() : bridle::cli::DiscoveryReport{};
+            size_t n64 = 0, n32 = 0;
+            for (const auto& ex : rep.executables) {
+                if (ex.arch == bridle::PeArch::X64) ++n64;
+                else if (ex.arch == bridle::PeArch::X86) ++n32;
+            }
+            bridle::json::Object root;
+            root["ok"] = ok;
+            root["errors"] = str_vec_to_json(errs);
+            root["warnings"] = str_vec_to_json(rep.warnings);
+            root["rules_count"] = static_cast<int64_t>(rs.rules().size());
+            root["x64"] = static_cast<int64_t>(n64);
+            root["x86"] = static_cast<int64_t>(n32);
+            root["ifeo_count"] = static_cast<int64_t>(rep.unique_ifeo_names.size());
+            print_utf8(bridle::json::dump(bridle::json::Value(std::move(root)), 2) + "\n");
+            return ok ? 0 : 1;
+        }
+
         for (const auto& e : errs) {
             print_err("ERROR: " + e + "\n");
         }
@@ -335,25 +505,47 @@ int wmain(int argc, wchar_t* argv[]) {
 
     if (cmd == L"apply") {
         bool dry_run = false;
-        for (int i = 2; i < argc; ++i) {
-            if (std::wstring(argv[i]) == L"--dry-run") dry_run = true;
+        for (size_t i = 1; i < args.size(); ++i) {
+            if (args[i] == L"--dry-run") dry_run = true;
         }
 
         bridle::cli::RuleSet rs;
         std::vector<std::string> errs;
         if (!rs.load_directory(rules_dir, errs)) {
-            for (const auto& e : errs) print_err("ERROR: " + e + "\n");
+            if (json_mode) {
+                bridle::json::Object o;
+                o["ok"] = false;
+                o["errors"] = str_vec_to_json(errs);
+                print_utf8(bridle::json::dump(bridle::json::Value(std::move(o)), 2) + "\n");
+            } else {
+                for (const auto& e : errs) print_err("ERROR: " + e + "\n");
+            }
             return 1;
         }
 
         auto rep = rs.discover_targets();
+        bridle::ifeo::ReconcilePlan plan;
+        std::wstring err;
+        bool ok = bridle::ifeo::reconcile(rep.unique_ifeo_names, self_exe, dry_run, plan, err);
+
+        if (json_mode) {
+            bridle::json::Object o;
+            o["ok"] = ok;
+            o["dry_run"] = dry_run;
+            if (!ok) o["error"] = bridle::wide_to_utf8(err);
+            o["to_add"] = wstr_vec_to_json(plan.to_add);
+            o["to_remove"] = wstr_vec_to_json(plan.to_remove);
+            o["unchanged"] = wstr_vec_to_json(plan.unchanged);
+            o["conflicts"] = wstr_vec_to_json(plan.conflicts);
+            o["warnings"] = str_vec_to_json(rep.warnings);
+            print_utf8(bridle::json::dump(bridle::json::Value(std::move(o)), 2) + "\n");
+            return ok ? 0 : 1;
+        }
+
         for (const auto& w : rep.warnings) {
             print_err("WARN: " + w + "\n");
         }
-
-        bridle::ifeo::ReconcilePlan plan;
-        std::wstring err;
-        if (!bridle::ifeo::reconcile(rep.unique_ifeo_names, self_exe, dry_run, plan, err)) {
+        if (!ok) {
             print_err("IFEO sync failed: " + bridle::wide_to_utf8(err) + "\n");
             return 1;
         }
@@ -373,7 +565,16 @@ int wmain(int argc, wchar_t* argv[]) {
     if (cmd == L"reset") {
         std::vector<std::wstring> removed;
         std::wstring err;
-        if (!bridle::ifeo::reset_all(self_exe, removed, err)) {
+        bool ok = bridle::ifeo::reset_all(self_exe, removed, err);
+        if (json_mode) {
+            bridle::json::Object o;
+            o["ok"] = ok;
+            if (!ok) o["error"] = bridle::wide_to_utf8(err);
+            o["removed"] = wstr_vec_to_json(removed);
+            print_utf8(bridle::json::dump(bridle::json::Value(std::move(o)), 2) + "\n");
+            return ok ? 0 : 1;
+        }
+        if (!ok) {
             print_err("IFEO reset failed: " + bridle::wide_to_utf8(err) + "\n");
             return 1;
         }
@@ -388,23 +589,30 @@ int wmain(int argc, wchar_t* argv[]) {
     }
 
     if (cmd == L"explain") {
-        if (argc < 3) {
+        if (args.size() < 2) {
             print_err("Usage: bridle explain <exe_path> [--fs <path>] [--proc <name>] [--reg <key>]\n");
             return 1;
         }
-        std::wstring target = resolve_full_exe_path(argv[2]);
+        std::wstring target = resolve_full_exe_path(args[1]);
         std::wstring test_fs, test_proc, test_reg;
-        for (int i = 3; i < argc; ++i) {
-            std::wstring a = argv[i];
-            if (a == L"--fs" && i + 1 < argc) test_fs = argv[++i];
-            else if (a == L"--proc" && i + 1 < argc) test_proc = argv[++i];
-            else if (a == L"--reg" && i + 1 < argc) test_reg = argv[++i];
+        for (size_t i = 2; i < args.size(); ++i) {
+            const auto& a = args[i];
+            if (a == L"--fs" && i + 1 < args.size()) test_fs = args[++i];
+            else if (a == L"--proc" && i + 1 < args.size()) test_proc = args[++i];
+            else if (a == L"--reg" && i + 1 < args.size()) test_reg = args[++i];
         }
 
         bridle::cli::RuleSet rs;
         std::vector<std::string> errs;
         if (!rs.load_directory(rules_dir, errs)) {
-            for (const auto& e : errs) print_err("ERROR: " + e + "\n");
+            if (json_mode) {
+                bridle::json::Object o;
+                o["ok"] = false;
+                o["errors"] = str_vec_to_json(errs);
+                print_utf8(bridle::json::dump(bridle::json::Value(std::move(o)), 2) + "\n");
+            } else {
+                for (const auto& e : errs) print_err("ERROR: " + e + "\n");
+            }
             return 1;
         }
 
@@ -413,6 +621,35 @@ int wmain(int argc, wchar_t* argv[]) {
         bridle::PolicyData policy;
         std::vector<std::string> matched;
         bool active = rs.compile_policy_for_exe(target, self_exe, hook64, hook32, stats_dir, policy, matched);
+
+        bridle::FilterEngine fe;
+        if (active) fe.compile(policy);
+
+        if (json_mode) {
+            bridle::json::Object o;
+            o["ok"] = true;
+            o["target"] = bridle::wide_to_utf8(target);
+            o["matched_rules"] = str_vec_to_json(matched);
+            o["active"] = active;
+            if (!test_fs.empty()) {
+                std::wstring np = bridle::expand_short_path_best_effort(
+                    bridle::normalize_dos_path(bridle::expand_env_vars(test_fs)));
+                o["fs_norm"] = bridle::wide_to_utf8(np);
+                o["fs_hidden"] = active && fe.is_path_hidden(np);
+            }
+            if (!test_proc.empty()) {
+                std::wstring np = bridle::to_lower_copy(test_proc);
+                o["proc_norm"] = bridle::wide_to_utf8(np);
+                o["proc_hidden"] = active && fe.is_process_hidden(np);
+            }
+            if (!test_reg.empty()) {
+                std::wstring nr = bridle::normalize_reg_path(bridle::expand_env_vars(test_reg));
+                o["reg_norm"] = bridle::wide_to_utf8(nr);
+                o["reg_hidden"] = active && fe.is_reg_hidden(nr);
+            }
+            print_utf8(bridle::json::dump(bridle::json::Value(std::move(o)), 2) + "\n");
+            return 0;
+        }
 
         print_utf8("Target: " + bridle::wide_to_utf8(target) + "\n");
         if (matched.empty()) {
@@ -423,8 +660,6 @@ int wmain(int argc, wchar_t* argv[]) {
         for (const auto& id : matched) print_utf8(" " + id);
         print_utf8("\nActive restrictions: " + std::string(active ? "yes" : "none") + "\n");
 
-        bridle::FilterEngine fe;
-        fe.compile(policy);
         if (!test_fs.empty()) {
             std::wstring np = bridle::expand_short_path_best_effort(
                 bridle::normalize_dos_path(bridle::expand_env_vars(test_fs)));
@@ -447,11 +682,11 @@ int wmain(int argc, wchar_t* argv[]) {
     if (cmd == L"run") {
         std::wstring rule_file;
         bool wait_exit = false;
-        int idx = 2;
-        while (idx < argc) {
-            std::wstring a = argv[idx];
-            if (a == L"--rule" && idx + 1 < argc) {
-                rule_file = argv[++idx];
+        size_t idx = 1;
+        while (idx < args.size()) {
+            const auto& a = args[idx];
+            if (a == L"--rule" && idx + 1 < args.size()) {
+                rule_file = args[++idx];
             } else if (a == L"--wait") {
                 wait_exit = true;
             } else if (a == L"--") {
@@ -465,30 +700,44 @@ int wmain(int argc, wchar_t* argv[]) {
             }
             ++idx;
         }
-        if (idx >= argc) {
+        if (idx >= args.size()) {
             print_err("Missing target executable for 'bridle run'\n");
             return 1;
         }
-        std::wstring target = argv[idx++];
+        std::wstring target = args[idx++];
         std::vector<std::wstring> rest;
-        for (; idx < argc; ++idx) rest.emplace_back(argv[idx]);
+        for (; idx < args.size(); ++idx) rest.emplace_back(args[idx]);
         return launch_target(self_exe, self_dir, home_dir, target, rest, rule_file, wait_exit, /*quiet=*/false);
     }
 
     if (cmd == L"stats") {
         std::wstring filter_rule;
         bool do_clear = false;
-        for (int i = 2; i < argc; ++i) {
-            std::wstring a = argv[i];
+        for (size_t i = 1; i < args.size(); ++i) {
+            const auto& a = args[i];
             if (a == L"--clear") do_clear = true;
             else if (!a.empty() && a[0] != L'-') filter_rule = a;
         }
         if (do_clear) {
             bridle::cli::clear_stats(stats_dir, filter_rule);
-            print_utf8("Cleared stats" + (filter_rule.empty() ? "" : (" for " + bridle::wide_to_utf8(filter_rule))) + ".\n");
+            if (json_mode) {
+                bridle::json::Object o;
+                o["ok"] = true;
+                o["cleared"] = true;
+                print_utf8(bridle::json::dump(bridle::json::Value(std::move(o)), 2) + "\n");
+            } else {
+                print_utf8("Cleared stats" + (filter_rule.empty() ? "" : (" for " + bridle::wide_to_utf8(filter_rule))) + ".\n");
+            }
             return 0;
         }
         auto all = bridle::cli::load_stats(stats_dir, filter_rule);
+        if (json_mode) {
+            bridle::json::Object o;
+            o["ok"] = true;
+            o["stats"] = stats_to_json(all);
+            print_utf8(bridle::json::dump(bridle::json::Value(std::move(o)), 2) + "\n");
+            return 0;
+        }
         if (all.empty()) {
             print_utf8("No blocked events recorded yet.\n");
             return 0;

@@ -2,9 +2,33 @@
 
 **English** | [简体中文](README_ZH.md)
 
-**Bridle** is an open-source, lightweight, rule-driven user-mode privacy boundary for Windows.
+**Bridle** is an open-source, lightweight, rule-driven user-mode privacy boundary for Windows, bringing **least-privilege resource visibility scoping** to traditional desktop applications.
 
-Plain JSON rule files declare **which executables to constrain** and **which resources to restrict**. When a matched process starts, Bridle injects a minimal filtering runtime that hides specified directories, files, processes, and registry keys from that process — while recording interception counts in passing.
+## The Problem Bridle Solves
+
+Modern mobile operating systems (Android / iOS) grant permissions per application at fine granularity — allowing a user to let an app access only its own folders while keeping unrelated personal files and installed-app lists out of reach.
+
+Traditional Windows desktop security, by contrast, is scoped around **user accounts and tokens**, leaving users with a longstanding **binary permission dilemma**:
+
+- **Refuse Administrator elevation**: applications whose manifest requires elevation refuse to start at all;
+- **Grant Administrator elevation** (or even standard user privileges): the process inherits broad visibility over the user's filesystem, running process list, and registry — forcing an **all-or-nothing choice** with no built-in way to say **"grant what you need to run, and nothing beyond that"**, and no visibility into whether unrelated personal paths are ever touched.
+
+Existing approaches leave a practical gap for everyday desktop software:
+
+| Approach | Primary Focus | Practical Gap for Daily Scoping |
+|---|---|---|
+| **Default Windows UAC** | Binary elevation prompt | Grants or denies elevation as a whole; no per-app directory, process, or registry visibility scoping |
+| **Antivirus / EDR** | Malware detection & removal | Designed to stop malicious code rather than enforce custom per-path visibility boundaries on legitimate apps |
+| **VMs / Heavy Sandboxes** | Full environment isolation | High resource overhead and friction for everyday file workflows and desktop integration |
+| **Bridle** | **Lightweight user-mode visibility boundary** | **Zero kernel driver, zero resident daemon; apps run normally while declared sensitive resources stay invisible, with incidental audit counts** |
+
+### How Bridle Bridges the Gap
+
+Instead of breaking apps by stripping elevation or trapping them inside heavy virtual environments, Bridle injects a minimal user-mode filter at process startup, turning a binary permission decision into a **declarative, shareable, auditable visibility boundary**:
+
+1. **Declarative JSON Rules**: Define which directories or executables a rule applies to (whole-directory recursive PE discovery for both x64 and x86, wildcards, and regex) and which paths, processes, and registry keys should stay hidden — with explicit allow-list overrides for needed subfolders.
+2. **Consistent Process-Tree Coverage**: Any x64 or x86 child or detached helper process spawned by a constrained target automatically inherits the same restriction clauses, keeping the boundary intact across multi-process suites.
+3. **Incidental Audit Visibility**: Counts blocked lookups only when an interception actually occurs, making unexpected resource probes observable so users can verify and refine their rules.
 
 ---
 
@@ -24,6 +48,7 @@ Plain JSON rule files declare **which executables to constrain** and **which res
 
 ```text
 Bridle/
+├── bridle-ui.exe       (x64) Lightweight Win32 + WebView2 rule configurator & audit viewer
 ├── bridle.exe          (x64) Rule engine, PE directory scanner, IFEO reconciler & dual-arch injector
 ├── bridle_hook64.dll   (x64) 64-bit filter runtime, spawn propagation & incidental audit
 ├── bridle_hook32.dll   (x86) 32-bit filter runtime, spawn propagation & incidental audit
@@ -91,9 +116,14 @@ Drop any `.json` file into `rules/`. A rule may optionally inherit shared restri
 
 ## Quick Start
 
-By default, Bridle reads `rules/` and `stats/` next to `bridle.exe` (override the root via `BRIDLE_HOME`).
+For everyday use, launch `bridle-ui.exe` directly for a lightweight graphical configurator (visual rule editing, native folder/exe picker, offline simulation, one-click IFEO sync, and audit viewer).
+
+Every capability is also available from the CLI. By default, Bridle reads `rules/` and `stats/` next to `bridle.exe` (override the root via `BRIDLE_HOME`):
 
 ```powershell
+# 0. Show overall status summary (rules, discovered targets, IFEO diff; supports --json)
+.\bridle.exe status
+
 # 1. Validate JSON, regex syntax, and inspect discovered x64/x86 executables
 .\bridle.exe validate
 
@@ -128,7 +158,7 @@ Requirements: Windows 10/11 (x64), Visual Studio 2022 (MSVC C++20 with both x64 
 # Build both x64 and x86 Release binaries into dist/
 powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Config Release
 
-# Run all 7 dual-arch end-to-end test suites (directory PE scan, regex, x64<->x86 spawn, stats)
+# Run all 10 dual-arch end-to-end test suites (directory PE scan, regex, 8.3 paths, x64<->x86 spawn, live IFEO)
 powershell -ExecutionPolicy Bypass -File tests\run_tests.ps1
 ```
 

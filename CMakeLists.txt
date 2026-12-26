@@ -5,6 +5,8 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+option(BRIDLE_BUILD_UI "Build the lightweight Win32 + WebView2 configurator (bridle-ui.exe)" ON)
+
 if(CMAKE_SIZEOF_VOID_P EQUAL 8)
     set(BRIDLE_ARCH "x64")
     set(BRIDLE_HOOK_TARGET "bridle_hook64")
@@ -91,6 +93,32 @@ if(BRIDLE_ARCH STREQUAL "x64")
             /MANIFESTUAC:NO
             "/MANIFESTINPUT:${CMAKE_CURRENT_SOURCE_DIR}/app.manifest"
         )
+    endif()
+
+    if(BRIDLE_BUILD_UI)
+        add_executable(bridle-ui WIN32
+            src/ui/main.cpp
+            src/ui/bridge.cpp
+            resources/bridle_ui.rc
+        )
+        target_include_directories(bridle-ui PRIVATE src)
+        target_compile_definitions(bridle-ui PRIVATE
+            UNICODE
+            _UNICODE
+            WIN32_LEAN_AND_MEAN
+            NOMINMAX
+        )
+        target_link_libraries(bridle-ui PRIVATE advapi32 dwmapi ole32 shell32 user32 uuid)
+        list(APPEND BRIDLE_TARGETS bridle-ui)
+
+        if(MSVC)
+            target_link_options(bridle-ui PRIVATE
+                /SUBSYSTEM:WINDOWS
+                /MANIFEST:EMBED
+                /MANIFESTUAC:NO
+                "/MANIFESTINPUT:${CMAKE_CURRENT_SOURCE_DIR}/app.manifest"
+            )
+        endif()
     endif()
 endif()
 

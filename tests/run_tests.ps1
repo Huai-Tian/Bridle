@@ -164,6 +164,12 @@ try {
     $expExcl = (& $Bridle explain $SuiteUninst 2>&1 | Out-String)
     Assert-Contains $expExcl "Matched rules: none" "Excluded uninst_fake.exe does not match"
 
+    $statusJson = (& $Bridle --json status 2>&1 | Out-String) | ConvertFrom-Json
+    if (-not $statusJson.ok -or $statusJson.discovered.x64 -ne 1 -or $statusJson.discovered.x86 -ne 1) {
+        throw "bridle --json status returned unexpected payload"
+    }
+    Write-Host "  PASS: bridle --json status schema valid (x64=1, x86=1)" -ForegroundColor Green
+
     Write-Host "`n[3/10] Unbridled baseline sanity check (every probe sees real targets)..."
     $rawOut = (& $Suite64 --tag BASE @CommonArgs 2>&1 | Out-String)
     Assert-Contains $rawOut "[BASE:x64] DIR_SEES_HIDDEN:YES" "Baseline sees hidden dir"
