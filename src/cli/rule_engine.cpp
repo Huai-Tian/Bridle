@@ -252,10 +252,15 @@ bool append_doc_restrictions(const RuleDocument& doc, PolicyData& dst, std::stri
         if (!validate_and_append_proc_entry(s, dst.net_hide_adapter_globs, dst.net_hide_adapter_regexes, err_out))
             return false;
     }
-    if (doc.net_mask_mac) dst.net_flags |= kNetFlagMaskMac;
-    if (doc.net_hide_arp) dst.net_flags |= kNetFlagHideArp;
-    if (doc.net_hide_lan) dst.net_flags |= kNetFlagHideLan;
-    if (doc.net_hide_proxy) dst.net_flags |= kNetFlagHideProxy;
+    auto apply_flag = [&](const std::optional<bool>& opt, uint32_t bit) {
+        if (!opt.has_value()) return;
+        if (*opt) dst.net_flags |= bit;
+        else dst.net_flags &= ~bit;
+    };
+    apply_flag(doc.net_mask_mac, kNetFlagMaskMac);
+    apply_flag(doc.net_hide_arp, kNetFlagHideArp);
+    apply_flag(doc.net_hide_lan, kNetFlagHideLan);
+    apply_flag(doc.net_hide_proxy, kNetFlagHideProxy);
     for (uint32_t port : doc.net_hide_ports) {
         if (std::find(dst.net_hide_ports.begin(), dst.net_hide_ports.end(), port) == dst.net_hide_ports.end()) {
             dst.net_hide_ports.push_back(port);

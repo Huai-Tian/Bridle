@@ -216,13 +216,13 @@ button.icon-del:hover { background: var(--err-soft); color: var(--err); }
 .switch input:checked + .slider::before { transform: translateX(16px); }
 
 /* Inputs & tabs */
-input[type="text"], textarea {
+input[type="text"], textarea, select {
   width: 100%; padding: 7px 10px; border-radius: 6px;
   border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--text);
   font-family: var(--sans); font-size: 13px; outline: none; user-select: text;
 }
 textarea { font-family: var(--mono); font-size: 12px; min-height: 68px; resize: vertical; }
-input[type="text"]:focus, textarea:focus { border-color: var(--accent); }
+input[type="text"]:focus, textarea:focus, select:focus { border-color: var(--accent); }
 label.sec-title { display: block; font-size: 13px; font-weight: 600; margin-bottom: 8px; }
 
 .subtabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 14px; }
@@ -421,15 +421,39 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
                     <textarea id="appExtraReg" style="min-height:54px"></textarea>
                   </div>
                 </div>
-                <div class="row" style="margin-bottom:12px;gap:18px">
-                  <label class="row" style="font-size:12.5px">
-                    <span class="switch"><input type="checkbox" id="appNetHideProxy"><span class="slider"></span></span>
-                    隐藏系统代理配置（仅直连软件建议开启）
-                  </label>
-                  <label class="row" style="font-size:12.5px">
-                    <span class="switch"><input type="checkbox" id="appNetHideLan"><span class="slider"></span></span>
-                    阻止局域网主动扫描（放行网关与 DNS）
-                  </label>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px">
+                  <div>
+                    <label class="sec-title">系统代理隐藏（覆盖模板）</label>
+                    <select id="appNetHideProxy">
+                      <option value="inherit">跟随模板</option>
+                      <option value="on">强制开启（隐藏代理）</option>
+                      <option value="off">强制关闭（允许直读代理）</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="sec-title">局域网扫描拦截（覆盖模板）</label>
+                    <select id="appNetHideLan">
+                      <option value="inherit">跟随模板</option>
+                      <option value="on">强制开启（放行网关/DNS）</option>
+                      <option value="off">强制关闭</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="sec-title">MAC 地址脱敏（覆盖模板）</label>
+                    <select id="appNetMaskMac">
+                      <option value="inherit">跟随模板</option>
+                      <option value="on">强制开启</option>
+                      <option value="off">强制关闭</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="sec-title">ARP 邻居表隐藏（覆盖模板）</label>
+                    <select id="appNetHideArp">
+                      <option value="inherit">跟随模板</option>
+                      <option value="on">强制开启</option>
+                      <option value="off">强制关闭</option>
+                    </select>
+                  </div>
                 </div>
                 <div class="between">
                   <span class="hint">对应文件：<span class="mono" id="appFileHint"></span></span>
@@ -903,6 +927,9 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
     });
   }
 
+  function optToTri(v) { return v === true ? 'on' : (v === false ? 'off' : 'inherit'); }
+  function triToOpt(v) { return v === 'on' ? true : (v === 'off' ? false : null); }
+
   function selectApp(a) {
     curApp = JSON.parse(JSON.stringify(a));
     curApp.old_id = a.id;
@@ -915,8 +942,10 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
     document.getElementById('appExtraFs').value = (curApp.fs_hide || []).join('\n');
     document.getElementById('appExtraProc').value = (curApp.proc_hide || []).join('\n');
     document.getElementById('appExtraReg').value = (curApp.reg_hide || []).join('\n');
-    document.getElementById('appNetHideProxy').checked = !!curApp.net_hide_proxy;
-    document.getElementById('appNetHideLan').checked = !!curApp.net_hide_lan;
+    document.getElementById('appNetHideProxy').value = optToTri(curApp.net_hide_proxy);
+    document.getElementById('appNetHideLan').value = optToTri(curApp.net_hide_lan);
+    document.getElementById('appNetMaskMac').value = optToTri(curApp.net_mask_mac);
+    document.getElementById('appNetHideArp').value = optToTri(curApp.net_hide_arp);
     document.getElementById('appFileHint').textContent = 'rules/' + curApp.id + '.json';
     document.getElementById('appAdv').open = false;
     renderAppTargets();
@@ -935,7 +964,8 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
       extends: hasBase ? ['privacy-baseline'] : [],
       target_include: [path],
       target_exclude: ['*\\uninst*.exe'],
-      fs_hide: [], fs_allow: [], proc_hide: [], reg_hide: []
+      fs_hide: [], fs_allow: [], proc_hide: [], reg_hide: [],
+      net_mask_mac: null, net_hide_arp: null, net_hide_lan: null, net_hide_proxy: null
     };
     selectApp(draft);
     toast('已创建「' + label + '」，默认套用隐私基线，点右下角「保存并同步生效」即可', 'ok');
@@ -949,8 +979,10 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
     curApp.fs_hide = splitLines(document.getElementById('appExtraFs').value);
     curApp.proc_hide = splitLines(document.getElementById('appExtraProc').value);
     curApp.reg_hide = splitLines(document.getElementById('appExtraReg').value);
-    curApp.net_hide_proxy = document.getElementById('appNetHideProxy').checked;
-    curApp.net_hide_lan = document.getElementById('appNetHideLan').checked;
+    curApp.net_hide_proxy = triToOpt(document.getElementById('appNetHideProxy').value);
+    curApp.net_hide_lan = triToOpt(document.getElementById('appNetHideLan').value);
+    curApp.net_mask_mac = triToOpt(document.getElementById('appNetMaskMac').value);
+    curApp.net_hide_arp = triToOpt(document.getElementById('appNetHideArp').value);
     if (!curApp.target_include || curApp.target_include.length === 0) {
       toast('请至少保留一个目标目录或程序', 'err');
       return;

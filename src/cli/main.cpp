@@ -404,10 +404,13 @@ int wmain(int argc, wchar_t* argv[]) {
                 bridle::json::Array ports_arr;
                 for (uint32_t p : cr.doc.net_hide_ports) ports_arr.emplace_back(static_cast<int64_t>(p));
                 ro["net_hide_ports"] = std::move(ports_arr);
-                ro["net_mask_mac"] = cr.doc.net_mask_mac;
-                ro["net_hide_arp"] = cr.doc.net_hide_arp;
-                ro["net_hide_lan"] = cr.doc.net_hide_lan;
-                ro["net_hide_proxy"] = cr.doc.net_hide_proxy;
+                auto opt_bool = [](const std::optional<bool>& o) -> bridle::json::Value {
+                    return o.has_value() ? bridle::json::Value(*o) : bridle::json::Value(nullptr);
+                };
+                ro["net_mask_mac"] = opt_bool(cr.doc.net_mask_mac);
+                ro["net_hide_arp"] = opt_bool(cr.doc.net_hide_arp);
+                ro["net_hide_lan"] = opt_bool(cr.doc.net_hide_lan);
+                ro["net_hide_proxy"] = opt_bool(cr.doc.net_hide_proxy);
                 rules_arr.emplace_back(std::move(ro));
             }
             root["rules"] = std::move(rules_arr);

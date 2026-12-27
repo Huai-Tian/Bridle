@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <regex>
 #include <string>
 #include <unordered_map>
@@ -29,10 +30,10 @@ struct RuleDocument {
 
     std::vector<std::string> net_hide_adapters;
     std::vector<uint32_t> net_hide_ports;
-    bool net_mask_mac{false};
-    bool net_hide_arp{false};
-    bool net_hide_lan{false};
-    bool net_hide_proxy{false};
+    std::optional<bool> net_mask_mac;
+    std::optional<bool> net_hide_arp;
+    std::optional<bool> net_hide_lan;
+    std::optional<bool> net_hide_proxy;
 };
 
 enum class TargetPatternKind {

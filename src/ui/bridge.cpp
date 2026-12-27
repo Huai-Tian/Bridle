@@ -7,6 +7,7 @@
 #include <shobjidl.h>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <sstream>
 #include <vector>
 
@@ -311,19 +312,21 @@ std::string CoreBridge::handle_message(const std::string& req_json) {
                     }
                 }
             }
-            bool mask_mac = false, hide_arp = false, hide_lan = false, hide_proxy = false;
+            std::optional<bool> mask_mac, hide_arp, hide_lan, hide_proxy;
             if (const auto* v = payload->get("net_mask_mac"); v && v->is_bool()) mask_mac = v->as_bool();
             if (const auto* v = payload->get("net_hide_arp"); v && v->is_bool()) hide_arp = v->as_bool();
             if (const auto* v = payload->get("net_hide_lan"); v && v->is_bool()) hide_lan = v->as_bool();
             if (const auto* v = payload->get("net_hide_proxy"); v && v->is_bool()) hide_proxy = v->as_bool();
-            bool has_net = !adapters_arr.empty() || !ports_arr.empty() || mask_mac || hide_arp || hide_lan || hide_proxy;
+            bool has_net = !adapters_arr.empty() || !ports_arr.empty() ||
+                           mask_mac.has_value() || hide_arp.has_value() ||
+                           hide_lan.has_value() || hide_proxy.has_value();
             if (has_net) {
-                net_obj["hide_adapters"] = std::move(adapters_arr);
-                net_obj["hide_ports"] = std::move(ports_arr);
-                net_obj["mask_mac"] = mask_mac;
-                net_obj["hide_arp"] = hide_arp;
-                net_obj["hide_lan"] = hide_lan;
-                net_obj["hide_proxy"] = hide_proxy;
+                if (!adapters_arr.empty()) net_obj["hide_adapters"] = std::move(adapters_arr);
+                if (!ports_arr.empty()) net_obj["hide_ports"] = std::move(ports_arr);
+                if (mask_mac.has_value()) net_obj["mask_mac"] = *mask_mac;
+                if (hide_arp.has_value()) net_obj["hide_arp"] = *hide_arp;
+                if (hide_lan.has_value()) net_obj["hide_lan"] = *hide_lan;
+                if (hide_proxy.has_value()) net_obj["hide_proxy"] = *hide_proxy;
             }
 
             json::Object res_obj;
