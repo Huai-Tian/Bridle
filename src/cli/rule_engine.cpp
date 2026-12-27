@@ -68,20 +68,57 @@ bool parse_rule_json_file(const std::wstring& path, RuleDocument& doc, std::stri
             read_string_array(tgt, "exclude", doc.target_exclude);
         }
 
+        auto parse_mode_field = [&](const json::Value* obj, std::optional<uint32_t>& out_mode, const char* ctx) -> bool {
+            if (!obj || !obj->is_object()) return true;
+            const auto* mv = obj->get("mode");
+            if (!mv || mv->is_null()) return true;
+            if (!mv->is_string()) {
+                err_out = wide_to_utf8(path) + ": " + ctx + " must be 'blacklist' or 'whitelist'";
+                return false;
+            }
+            const auto& ms = mv->as_string();
+            if (ms == "blacklist") out_mode = kListModeBlacklist;
+            else if (ms == "whitelist") out_mode = kListModeWhitelist;
+            else {
+                err_out = wide_to_utf8(path) + ": invalid " + ctx + " '" + ms + "' (expected 'blacklist' or 'whitelist')";
+                return false;
+            }
+            return true;
+        };
+
+        std::optional<uint32_t> top_mode;
+        if (!parse_mode_field(&root, top_mode, "mode")) return false;
+        if (top_mode.has_value()) {
+            doc.fs_mode = top_mode;
+            doc.proc_mode = top_mode;
+            doc.reg_mode = top_mode;
+        }
+
         if (const auto* res = root.get("restrict"); res && res->is_object()) {
             if (const auto* fs_obj = res->get("fs"); fs_obj && fs_obj->is_object()) {
+                if (!parse_mode_field(fs_obj, doc.fs_mode, "restrict.fs.mode")) return false;
                 read_string_array(fs_obj, "hide", doc.fs_hide);
                 read_string_array(fs_obj, "allow", doc.fs_allow);
             }
             if (const auto* p_obj = res->get("process"); p_obj && p_obj->is_object()) {
+                if (!parse_mode_field(p_obj, doc.proc_mode, "restrict.process.mode")) return false;
                 read_string_array(p_obj, "hide", doc.proc_hide);
+                read_string_array(p_obj, "allow", doc.proc_allow);
             }
             if (const auto* r_obj = res->get("registry"); r_obj && r_obj->is_object()) {
+                if (!parse_mode_field(r_obj, doc.reg_mode, "restrict.registry.mode")) return false;
                 read_string_array(r_obj, "hide", doc.reg_hide);
+                read_string_array(r_obj, "allow", doc.reg_allow);
+                if (const auto* v = r_obj->get("fake_machine_guid"); v && v->is_string()) {
+                    doc.reg_fake_machine_guid = v->as_string();
+                }
             }
             if (const auto* n_obj = res->get("network"); n_obj && n_obj->is_object()) {
                 read_string_array(n_obj, "hide_adapters", doc.net_hide_adapters);
                 if (const auto* v = n_obj->get("mask_mac"); v && v->is_bool()) doc.net_mask_mac = v->as_bool();
+                if (const auto* v = n_obj->get("fake_mac"); v && v->is_string()) {
+                    doc.net_fake_mac = v->as_string();
+                }
                 if (const auto* v = n_obj->get("hide_arp"); v && v->is_bool()) doc.net_hide_arp = v->as_bool();
                 if (const auto* v = n_obj->get("hide_lan"); v && v->is_bool()) doc.net_hide_lan = v->as_bool();
                 if (const auto* v = n_obj->get("hide_proxy"); v && v->is_bool()) doc.net_hide_proxy = v->as_bool();
@@ -232,6 +269,10 @@ bool validate_and_append_reg_entry(
 }
 
 bool append_doc_restrictions(const RuleDocument& doc, PolicyData& dst, std::string& err_out) {
+    if (doc.fs_mode.has_value()) dst.fs_mode = *doc.fs_mode;
+    if (doc.proc_mode.has_value()) dst.proc_mode = *doc.proc_mode;
+    if (doc.reg_mode.has_value()) dst.reg_mode = *doc.reg_mode;
+
     for (const auto& s : doc.fs_hide) {
         if (!validate_and_append_fs_entry(s, dst.fs_hide_literals, dst.fs_hide_globs, dst.fs_hide_regexes, err_out))
             return false;
@@ -244,9 +285,38 @@ bool append_doc_restrictions(const RuleDocument& doc, PolicyData& dst, std::stri
         if (!validate_and_append_proc_entry(s, dst.proc_hide_globs, dst.proc_hide_regexes, err_out))
             return false;
     }
+    for (const auto& s : doc.proc_allow) {
+        if (!validate_and_append_proc_entry(s, dst.proc_allow_globs, dst.proc_allow_regexes, err_out))
+            return false;
+    }
     for (const auto& s : doc.reg_hide) {
         if (!validate_and_append_reg_entry(s, dst.reg_hide_literals, dst.reg_hide_globs, dst.reg_hide_regexes, err_out))
             return false;
+    }
+    for (const auto& s : doc.reg_allow) {
+        if (!validate_and_append_reg_entry(s, dst.reg_allow_literals, dst.reg_allow_globs, dst.reg_allow_regexes, err_out))
+            return false;
+    }
+    if (!doc.reg_fake_machine_guid.empty()) {
+        dst.reg_fake_machine_guid = utf8_to_wide(doc.reg_fake_machine_guid);
+    }
+    if (!doc.net_fake_mac.empty()) {
+        // Validate 6 hex octets (e.g. 02:A1:3F:8C:44:19 or 02-A1-3F-8C-44-19)
+        std::string hex;
+        for (char c : doc.net_fake_mac) {
+            if (c == ':' || c == '-' || c == ' ') continue;
+            if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+                hex.push_back(c);
+            } else {
+                err_out = "Invalid fake_mac '" + doc.net_fake_mac + "' (expected 6 hex bytes like 02:A1:3F:8C:44:19)";
+                return false;
+            }
+        }
+        if (hex.size() != 12) {
+            err_out = "Invalid fake_mac '" + doc.net_fake_mac + "' (expected 12 hex digits)";
+            return false;
+        }
+        dst.net_fake_mac = utf8_to_wide(doc.net_fake_mac);
     }
     for (const auto& s : doc.net_hide_adapters) {
         if (!validate_and_append_proc_entry(s, dst.net_hide_adapter_globs, dst.net_hide_adapter_regexes, err_out))
@@ -278,6 +348,9 @@ void append_unique_vec(std::vector<std::wstring>& dst, const std::vector<std::ws
 }
 
 void merge_policy_restrictions(PolicyData& dst, const PolicyData& src) {
+    if (src.fs_mode == kListModeWhitelist) dst.fs_mode = kListModeWhitelist;
+    if (src.proc_mode == kListModeWhitelist) dst.proc_mode = kListModeWhitelist;
+    if (src.reg_mode == kListModeWhitelist) dst.reg_mode = kListModeWhitelist;
     append_unique_vec(dst.fs_hide_literals, src.fs_hide_literals);
     append_unique_vec(dst.fs_hide_globs, src.fs_hide_globs);
     append_unique_vec(dst.fs_hide_regexes, src.fs_hide_regexes);
@@ -286,10 +359,17 @@ void merge_policy_restrictions(PolicyData& dst, const PolicyData& src) {
     append_unique_vec(dst.fs_allow_regexes, src.fs_allow_regexes);
     append_unique_vec(dst.proc_hide_globs, src.proc_hide_globs);
     append_unique_vec(dst.proc_hide_regexes, src.proc_hide_regexes);
+    append_unique_vec(dst.proc_allow_globs, src.proc_allow_globs);
+    append_unique_vec(dst.proc_allow_regexes, src.proc_allow_regexes);
     append_unique_vec(dst.reg_hide_literals, src.reg_hide_literals);
     append_unique_vec(dst.reg_hide_globs, src.reg_hide_globs);
     append_unique_vec(dst.reg_hide_regexes, src.reg_hide_regexes);
+    append_unique_vec(dst.reg_allow_literals, src.reg_allow_literals);
+    append_unique_vec(dst.reg_allow_globs, src.reg_allow_globs);
+    append_unique_vec(dst.reg_allow_regexes, src.reg_allow_regexes);
+    if (!src.reg_fake_machine_guid.empty()) dst.reg_fake_machine_guid = src.reg_fake_machine_guid;
     dst.net_flags |= src.net_flags;
+    if (!src.net_fake_mac.empty()) dst.net_fake_mac = src.net_fake_mac;
     append_unique_vec(dst.net_hide_adapter_globs, src.net_hide_adapter_globs);
     append_unique_vec(dst.net_hide_adapter_regexes, src.net_hide_adapter_regexes);
     for (uint32_t port : src.net_hide_ports) {

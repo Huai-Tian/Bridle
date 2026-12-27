@@ -36,6 +36,7 @@ struct HookState {
     nt::FnNtOpenKey orig_nt_open_key{nullptr};
     nt::FnNtOpenKeyEx orig_nt_open_key_ex{nullptr};
     nt::FnNtEnumerateKey orig_nt_enumerate_key{nullptr};
+    nt::FnNtQueryValueKey orig_nt_query_value_key{nullptr};
     nt::FnNtQueryObject nt_query_object{nullptr};
     nt::FnNtQueryKey nt_query_key{nullptr};
     nt::FnCreateProcessInternalW orig_create_process_internal_w{nullptr};
@@ -90,6 +91,8 @@ NTSTATUS NTAPI HookedNtOpenKey(PHANDLE KeyHandle, ACCESS_MASK DesiredAccess, POB
 NTSTATUS NTAPI HookedNtOpenKeyEx(PHANDLE KeyHandle, ACCESS_MASK DesiredAccess, POBJECT_ATTRIBUTES ObjectAttributes, ULONG OpenOptions);
 NTSTATUS NTAPI HookedNtEnumerateKey(HANDLE KeyHandle, ULONG Index, ULONG KeyInformationClass,
                                     PVOID KeyInformation, ULONG Length, PULONG ResultLength);
+NTSTATUS NTAPI HookedNtQueryValueKey(HANDLE KeyHandle, PUNICODE_STRING ValueName, ULONG KeyValueInformationClass,
+                                     PVOID KeyValueInformation, ULONG Length, PULONG ResultLength);
 
 // Local network environment & fingerprint hooks (hook_net.cpp)
 void install_net_hooks();

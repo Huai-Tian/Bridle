@@ -14,7 +14,10 @@ namespace bridle {
 // ABI-independent binary policy blob pushed from bridle.exe to bridle_hook64.dll / bridle_hook32.dll.
 // Contains ONLY restriction clauses and runtime metadata — zero target-matching rules.
 constexpr uint32_t kPolicyBlobMagic = 0x50445242; // 'BRDP'
-constexpr uint32_t kPolicyBlobVersion = 3;
+constexpr uint32_t kPolicyBlobVersion = 5;
+
+constexpr uint32_t kListModeBlacklist = 0;
+constexpr uint32_t kListModeWhitelist = 1;
 
 constexpr uint32_t kNetFlagMaskMac = 1u << 0;
 constexpr uint32_t kNetFlagHideArp = 1u << 1;
@@ -29,6 +32,7 @@ struct PolicyData {
     std::wstring stats_file_path; // Stats JSON output path
 
     // File system restrictions (pre-normalized lowercase DOS paths / regexes)
+    uint32_t fs_mode{kListModeBlacklist};
     std::vector<std::wstring> fs_hide_literals;
     std::vector<std::wstring> fs_hide_globs;
     std::vector<std::wstring> fs_hide_regexes;
@@ -38,16 +42,25 @@ struct PolicyData {
     std::vector<std::wstring> fs_allow_regexes;
 
     // Process restrictions (lowercase globs / regexes)
+    uint32_t proc_mode{kListModeBlacklist};
     std::vector<std::wstring> proc_hide_globs;
     std::vector<std::wstring> proc_hide_regexes;
+    std::vector<std::wstring> proc_allow_globs;
+    std::vector<std::wstring> proc_allow_regexes;
 
     // Registry restrictions (lowercase NT \registry\... literals / globs / regexes)
+    uint32_t reg_mode{kListModeBlacklist};
     std::vector<std::wstring> reg_hide_literals;
     std::vector<std::wstring> reg_hide_globs;
     std::vector<std::wstring> reg_hide_regexes;
+    std::vector<std::wstring> reg_allow_literals;
+    std::vector<std::wstring> reg_allow_globs;
+    std::vector<std::wstring> reg_allow_regexes;
+    std::wstring reg_fake_machine_guid; // Empty = do not spoof MachineGuid
 
     // Local network environment & fingerprint restrictions
     uint32_t net_flags{0};
+    std::wstring net_fake_mac; // Empty = default 02:00:00:00:00:01 when mask_mac is enabled
     std::vector<std::wstring> net_hide_adapter_globs;
     std::vector<std::wstring> net_hide_adapter_regexes;
     std::vector<uint32_t> net_hide_ports;
@@ -58,9 +71,11 @@ struct PolicyData {
     }
 
     bool has_any_restriction() const {
-        return !fs_hide_literals.empty() || !fs_hide_globs.empty() || !fs_hide_regexes.empty() ||
+        return fs_mode == kListModeWhitelist || proc_mode == kListModeWhitelist || reg_mode == kListModeWhitelist ||
+               !fs_hide_literals.empty() || !fs_hide_globs.empty() || !fs_hide_regexes.empty() ||
                !proc_hide_globs.empty() || !proc_hide_regexes.empty() ||
                !reg_hide_literals.empty() || !reg_hide_globs.empty() || !reg_hide_regexes.empty() ||
+               !reg_fake_machine_guid.empty() ||
                has_net_restriction();
     }
 };
@@ -110,18 +125,28 @@ inline std::vector<uint8_t> serialize_policy_blob(const PolicyData& p) {
     detail::write_wstr(buf, p.hook32_dll_path);
     detail::write_wstr(buf, p.stats_file_path);
 
+    detail::write_u32(buf, p.fs_mode);
     detail::write_vec(buf, p.fs_hide_literals);
     detail::write_vec(buf, p.fs_hide_globs);
     detail::write_vec(buf, p.fs_hide_regexes);
     detail::write_vec(buf, p.fs_allow_literals);
     detail::write_vec(buf, p.fs_allow_globs);
     detail::write_vec(buf, p.fs_allow_regexes);
+    detail::write_u32(buf, p.proc_mode);
     detail::write_vec(buf, p.proc_hide_globs);
     detail::write_vec(buf, p.proc_hide_regexes);
+    detail::write_vec(buf, p.proc_allow_globs);
+    detail::write_vec(buf, p.proc_allow_regexes);
+    detail::write_u32(buf, p.reg_mode);
     detail::write_vec(buf, p.reg_hide_literals);
     detail::write_vec(buf, p.reg_hide_globs);
     detail::write_vec(buf, p.reg_hide_regexes);
+    detail::write_vec(buf, p.reg_allow_literals);
+    detail::write_vec(buf, p.reg_allow_globs);
+    detail::write_vec(buf, p.reg_allow_regexes);
+    detail::write_wstr(buf, p.reg_fake_machine_guid);
     detail::write_u32(buf, p.net_flags);
+    detail::write_wstr(buf, p.net_fake_mac);
     detail::write_vec(buf, p.net_hide_adapter_globs);
     detail::write_vec(buf, p.net_hide_adapter_regexes);
     detail::write_u32_vec(buf, p.net_hide_ports);
@@ -195,18 +220,28 @@ inline bool deserialize_policy_blob(const void* data, PolicyData& out) {
            read_wstr(out.hook64_dll_path) &&
            read_wstr(out.hook32_dll_path) &&
            read_wstr(out.stats_file_path) &&
+           read_u32(out.fs_mode) &&
            read_vec(out.fs_hide_literals) &&
            read_vec(out.fs_hide_globs) &&
            read_vec(out.fs_hide_regexes) &&
            read_vec(out.fs_allow_literals) &&
            read_vec(out.fs_allow_globs) &&
            read_vec(out.fs_allow_regexes) &&
+           read_u32(out.proc_mode) &&
            read_vec(out.proc_hide_globs) &&
            read_vec(out.proc_hide_regexes) &&
+           read_vec(out.proc_allow_globs) &&
+           read_vec(out.proc_allow_regexes) &&
+           read_u32(out.reg_mode) &&
            read_vec(out.reg_hide_literals) &&
            read_vec(out.reg_hide_globs) &&
            read_vec(out.reg_hide_regexes) &&
+           read_vec(out.reg_allow_literals) &&
+           read_vec(out.reg_allow_globs) &&
+           read_vec(out.reg_allow_regexes) &&
+           read_wstr(out.reg_fake_machine_guid) &&
            read_u32(out.net_flags) &&
+           read_wstr(out.net_fake_mac) &&
            read_vec(out.net_hide_adapter_globs) &&
            read_vec(out.net_hide_adapter_regexes) &&
            read_u32_vec(out.net_hide_ports);
@@ -217,14 +252,22 @@ inline bool deserialize_policy_blob(const void* data, PolicyData& out) {
 class FilterEngine {
 public:
     void compile(const PolicyData& p) {
+        fs_mode_ = p.fs_mode;
         fs_hide_literals_ = p.fs_hide_literals;
         fs_hide_globs_ = p.fs_hide_globs;
         fs_allow_literals_ = p.fs_allow_literals;
         fs_allow_globs_ = p.fs_allow_globs;
+        proc_mode_ = p.proc_mode;
         proc_hide_globs_ = p.proc_hide_globs;
+        proc_allow_globs_ = p.proc_allow_globs;
+        reg_mode_ = p.reg_mode;
         reg_hide_literals_ = p.reg_hide_literals;
         reg_hide_globs_ = p.reg_hide_globs;
+        reg_allow_literals_ = p.reg_allow_literals;
+        reg_allow_globs_ = p.reg_allow_globs;
+        fake_machine_guid_ = p.reg_fake_machine_guid;
         net_flags_ = p.net_flags;
+        parse_mac_bytes(p.net_fake_mac, fake_mac_bytes_);
         net_hide_adapter_globs_ = p.net_hide_adapter_globs;
         net_hide_ports_ = p.net_hide_ports;
         std::sort(net_hide_ports_.begin(), net_hide_ports_.end());
@@ -233,21 +276,30 @@ public:
         compile_regex_list(p.fs_hide_regexes, fs_hide_regexes_);
         compile_regex_list(p.fs_allow_regexes, fs_allow_regexes_);
         compile_regex_list(p.proc_hide_regexes, proc_hide_regexes_);
+        compile_regex_list(p.proc_allow_regexes, proc_allow_regexes_);
         compile_regex_list(p.reg_hide_regexes, reg_hide_regexes_);
+        compile_regex_list(p.reg_allow_regexes, reg_allow_regexes_);
         compile_regex_list(p.net_hide_adapter_regexes, net_hide_adapter_regexes_);
     }
 
     bool has_fs_rules() const {
-        return !fs_hide_literals_.empty() || !fs_hide_globs_.empty() || !fs_hide_regexes_.empty();
+        return fs_mode_ == kListModeWhitelist ||
+               !fs_hide_literals_.empty() || !fs_hide_globs_.empty() || !fs_hide_regexes_.empty();
     }
 
     bool has_proc_rules() const {
-        return !proc_hide_globs_.empty() || !proc_hide_regexes_.empty();
+        return proc_mode_ == kListModeWhitelist ||
+               !proc_hide_globs_.empty() || !proc_hide_regexes_.empty();
     }
 
     bool has_reg_rules() const {
-        return !reg_hide_literals_.empty() || !reg_hide_globs_.empty() || !reg_hide_regexes_.empty();
+        return reg_mode_ == kListModeWhitelist || !fake_machine_guid_.empty() ||
+               !reg_hide_literals_.empty() || !reg_hide_globs_.empty() || !reg_hide_regexes_.empty();
     }
+
+    bool has_fake_machine_guid() const { return !fake_machine_guid_.empty(); }
+    const std::wstring& fake_machine_guid() const { return fake_machine_guid_; }
+    const uint8_t* fake_mac_bytes() const { return fake_mac_bytes_; }
 
     bool has_net_rules() const {
         return net_flags_ != 0 || !net_hide_adapter_globs_.empty() ||
@@ -281,6 +333,7 @@ public:
     // contain or reside inside any hidden path (e.g. C:\Windows\System32 with 4,000+ entries).
     bool can_dir_contain_hidden(std::wstring_view norm_parent_dir) const {
         if (!has_fs_rules()) return false;
+        if (fs_mode_ == kListModeWhitelist) return true;
         if (!fs_hide_globs_.empty() || !fs_hide_regexes_.empty()) return true;
         if (norm_parent_dir.empty()) return true;
 
@@ -296,58 +349,114 @@ public:
     bool is_path_hidden(std::wstring_view norm_dos_path) const {
         if (!has_fs_rules() || norm_dos_path.empty()) return false;
 
-        // 1. Allow-list takes priority over hide-list
-        for (const auto& lit : fs_allow_literals_) {
-            if (literal_path_matches(lit, norm_dos_path)) return false;
-        }
-        for (const auto& gl : fs_allow_globs_) {
-            if (glob_path_matches(gl, norm_dos_path)) return false;
-        }
-        if (match_any_regex(fs_allow_regexes_, norm_dos_path)) return false;
+        auto matches_allow = [&](bool include_ancestors) -> bool {
+            for (const auto& lit : fs_allow_literals_) {
+                if (literal_path_matches(lit, norm_dos_path)) return true;
+                if (include_ancestors && literal_path_matches(norm_dos_path, lit)) return true;
+            }
+            for (const auto& gl : fs_allow_globs_) {
+                if (glob_path_matches(gl, norm_dos_path)) return true;
+                if (include_ancestors && glob_path_is_ancestor(gl, norm_dos_path)) return true;
+            }
+            return match_any_regex(fs_allow_regexes_, norm_dos_path);
+        };
+        auto matches_hide = [&]() -> bool {
+            for (const auto& lit : fs_hide_literals_) {
+                if (literal_path_matches(lit, norm_dos_path)) return true;
+            }
+            for (const auto& gl : fs_hide_globs_) {
+                if (glob_path_matches(gl, norm_dos_path)) return true;
+            }
+            return match_any_regex(fs_hide_regexes_, norm_dos_path);
+        };
 
-        // 2. Hide-list: literal prefix -> glob -> regex
-        for (const auto& lit : fs_hide_literals_) {
-            if (literal_path_matches(lit, norm_dos_path)) return true;
+        if (fs_mode_ == kListModeWhitelist) {
+            if (matches_hide()) return true;
+            if (matches_allow(/*include_ancestors=*/true)) return false;
+            return true;
         }
-        for (const auto& gl : fs_hide_globs_) {
-            if (glob_path_matches(gl, norm_dos_path)) return true;
-        }
-        return match_any_regex(fs_hide_regexes_, norm_dos_path);
+
+        // Blacklist mode: allow overrides hide
+        if (matches_allow(/*include_ancestors=*/false)) return false;
+        return matches_hide();
     }
 
     bool is_process_hidden(std::wstring_view proc_name) const {
         if (!has_proc_rules() || proc_name.empty()) return false;
-        for (const auto& gl : proc_hide_globs_) {
-            if (wildcard_match(gl, proc_name)) return true;
+        auto matches_allow = [&]() -> bool {
+            for (const auto& gl : proc_allow_globs_) {
+                if (wildcard_match(gl, proc_name)) return true;
+            }
+            return match_any_regex(proc_allow_regexes_, proc_name);
+        };
+        auto matches_hide = [&]() -> bool {
+            for (const auto& gl : proc_hide_globs_) {
+                if (wildcard_match(gl, proc_name)) return true;
+            }
+            return match_any_regex(proc_hide_regexes_, proc_name);
+        };
+
+        if (proc_mode_ == kListModeWhitelist) {
+            if (matches_hide()) return true;
+            if (matches_allow()) return false;
+            return true;
         }
-        return match_any_regex(proc_hide_regexes_, proc_name);
+        if (matches_allow()) return false;
+        return matches_hide();
     }
 
     bool is_reg_hidden(std::wstring_view norm_reg_path) const {
         if (!has_reg_rules() || norm_reg_path.empty()) return false;
-        if (match_reg_single(norm_reg_path)) return true;
 
         // Automatically cover 32-bit WOW64 redirected keys (\registry\machine\software\wow6432node\...)
         // against canonical HKLM\Software\... rules.
+        std::wstring canonical;
         static constexpr std::wstring_view kWow64Pfx = L"\\registry\\machine\\software\\wow6432node\\";
         if (norm_reg_path.size() > kWow64Pfx.size() &&
             norm_reg_path.compare(0, kWow64Pfx.size(), kWow64Pfx) == 0) {
-            std::wstring canonical = L"\\registry\\machine\\software\\";
+            canonical = L"\\registry\\machine\\software\\";
             canonical.append(norm_reg_path.substr(kWow64Pfx.size()));
-            if (match_reg_single(canonical)) return true;
         }
-        return false;
+
+        auto matches_hide = [&]() -> bool {
+            if (match_reg_hide_single(norm_reg_path)) return true;
+            return !canonical.empty() && match_reg_hide_single(canonical);
+        };
+        auto matches_allow = [&](bool include_ancestors) -> bool {
+            if (match_reg_allow_single(norm_reg_path, include_ancestors)) return true;
+            return !canonical.empty() && match_reg_allow_single(canonical, include_ancestors);
+        };
+
+        if (reg_mode_ == kListModeWhitelist) {
+            if (matches_hide()) return true;
+            if (matches_allow(/*include_ancestors=*/true)) return false;
+            return true;
+        }
+        if (matches_allow(/*include_ancestors=*/false)) return false;
+        return matches_hide();
     }
 
 private:
-    bool match_reg_single(std::wstring_view norm_reg_path) const {
+    bool match_reg_hide_single(std::wstring_view norm_reg_path) const {
         for (const auto& lit : reg_hide_literals_) {
             if (literal_reg_matches(lit, norm_reg_path)) return true;
         }
         for (const auto& gl : reg_hide_globs_) {
-            if (wildcard_match(gl, norm_reg_path)) return true;
+            if (glob_path_matches(gl, norm_reg_path)) return true;
         }
         return match_any_regex(reg_hide_regexes_, norm_reg_path);
+    }
+
+    bool match_reg_allow_single(std::wstring_view norm_reg_path, bool include_ancestors) const {
+        for (const auto& lit : reg_allow_literals_) {
+            if (literal_reg_matches(lit, norm_reg_path)) return true;
+            if (include_ancestors && literal_reg_matches(norm_reg_path, lit)) return true;
+        }
+        for (const auto& gl : reg_allow_globs_) {
+            if (glob_path_matches(gl, norm_reg_path)) return true;
+            if (include_ancestors && glob_path_is_ancestor(gl, norm_reg_path)) return true;
+        }
+        return match_any_regex(reg_allow_regexes_, norm_reg_path);
     }
     static void compile_regex_list(const std::vector<std::wstring>& src, std::vector<std::wregex>& dst) {
         dst.clear();
@@ -378,6 +487,7 @@ private:
         return false;
     }
 
+    uint32_t fs_mode_{kListModeBlacklist};
     std::vector<std::wstring> fs_hide_literals_;
     std::vector<std::wstring> fs_hide_globs_;
     std::vector<std::wregex> fs_hide_regexes_;
@@ -386,14 +496,50 @@ private:
     std::vector<std::wstring> fs_allow_globs_;
     std::vector<std::wregex> fs_allow_regexes_;
 
+    uint32_t proc_mode_{kListModeBlacklist};
     std::vector<std::wstring> proc_hide_globs_;
     std::vector<std::wregex> proc_hide_regexes_;
+    std::vector<std::wstring> proc_allow_globs_;
+    std::vector<std::wregex> proc_allow_regexes_;
 
+    uint32_t reg_mode_{kListModeBlacklist};
     std::vector<std::wstring> reg_hide_literals_;
     std::vector<std::wstring> reg_hide_globs_;
     std::vector<std::wregex> reg_hide_regexes_;
+    std::vector<std::wstring> reg_allow_literals_;
+    std::vector<std::wstring> reg_allow_globs_;
+    std::vector<std::wregex> reg_allow_regexes_;
+
+    static void parse_mac_bytes(std::wstring_view text, uint8_t out[6]) {
+        out[0] = 0x02; out[1] = 0x00; out[2] = 0x00;
+        out[3] = 0x00; out[4] = 0x00; out[5] = 0x01;
+        if (text.empty()) return;
+        uint8_t tmp[6]{};
+        size_t idx = 0;
+        size_t i = 0;
+        auto hex_val = [](wchar_t c) -> int {
+            if (c >= L'0' && c <= L'9') return c - L'0';
+            if (c >= L'a' && c <= L'f') return 10 + (c - L'a');
+            if (c >= L'A' && c <= L'F') return 10 + (c - L'A');
+            return -1;
+        };
+        while (i < text.size() && idx < 6) {
+            while (i < text.size() && (text[i] == L':' || text[i] == L'-' || text[i] == L' ')) ++i;
+            if (i + 1 >= text.size()) return;
+            int hi = hex_val(text[i]);
+            int lo = hex_val(text[i + 1]);
+            if (hi < 0 || lo < 0) return;
+            tmp[idx++] = static_cast<uint8_t>((hi << 4) | lo);
+            i += 2;
+        }
+        if (idx == 6) {
+            std::memcpy(out, tmp, 6);
+        }
+    }
 
     uint32_t net_flags_{0};
+    uint8_t fake_mac_bytes_[6]{0x02, 0x00, 0x00, 0x00, 0x00, 0x01};
+    std::wstring fake_machine_guid_;
     std::vector<std::wstring> net_hide_adapter_globs_;
     std::vector<std::wregex> net_hide_adapter_regexes_;
     std::vector<uint32_t> net_hide_ports_;

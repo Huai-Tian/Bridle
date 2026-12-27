@@ -261,6 +261,14 @@ std::string CoreBridge::handle_message(const std::string& req_json) {
             return json_ok(req_id, json::parse(r.stdout_utf8));
         }
 
+        if (action == "getStats") {
+            auto r = run_bridle(L"--json stats");
+            if (r.stdout_utf8.empty()) {
+                return json_err(req_id, "读取拦截记录失败");
+            }
+            return json_ok(req_id, json::parse(r.stdout_utf8));
+        }
+
         if (action == "saveRule") {
             if (!payload || !payload->is_object()) return json_err(req_id, "Missing rule payload");
             const auto* id_val = payload->get("id");
@@ -292,15 +300,32 @@ std::string CoreBridge::handle_message(const std::string& req_json) {
                 doc["target"] = std::move(tgt);
             }
 
+            auto set_opt_mode = [&](json::Object& obj, const char* key) {
+                if (const auto* mv = payload->get(key); mv && mv->is_string()) {
+                    const auto& ms = mv->as_string();
+                    if (ms == "blacklist" || ms == "whitelist") obj["mode"] = ms;
+                }
+            };
+
             json::Object fs_obj;
+            set_opt_mode(fs_obj, "fs_mode");
             fs_obj["hide"] = make_str_array(payload->get("fs_hide"));
             fs_obj["allow"] = make_str_array(payload->get("fs_allow"));
 
             json::Object proc_obj;
+            set_opt_mode(proc_obj, "proc_mode");
             proc_obj["hide"] = make_str_array(payload->get("proc_hide"));
+            auto proc_allow_arr = make_str_array(payload->get("proc_allow"));
+            if (!proc_allow_arr.empty()) proc_obj["allow"] = std::move(proc_allow_arr);
 
             json::Object reg_obj;
+            set_opt_mode(reg_obj, "reg_mode");
             reg_obj["hide"] = make_str_array(payload->get("reg_hide"));
+            auto reg_allow_arr = make_str_array(payload->get("reg_allow"));
+            if (!reg_allow_arr.empty()) reg_obj["allow"] = std::move(reg_allow_arr);
+            if (const auto* fg = payload->get("reg_fake_machine_guid"); fg && fg->is_string() && !fg->as_string().empty()) {
+                reg_obj["fake_machine_guid"] = fg->as_string();
+            }
 
             json::Object net_obj;
             auto adapters_arr = make_str_array(payload->get("net_hide_adapters"));
@@ -317,13 +342,16 @@ std::string CoreBridge::handle_message(const std::string& req_json) {
             if (const auto* v = payload->get("net_hide_arp"); v && v->is_bool()) hide_arp = v->as_bool();
             if (const auto* v = payload->get("net_hide_lan"); v && v->is_bool()) hide_lan = v->as_bool();
             if (const auto* v = payload->get("net_hide_proxy"); v && v->is_bool()) hide_proxy = v->as_bool();
-            bool has_net = !adapters_arr.empty() || !ports_arr.empty() ||
+            std::string fake_mac;
+            if (const auto* fm = payload->get("net_fake_mac"); fm && fm->is_string()) fake_mac = fm->as_string();
+            bool has_net = !adapters_arr.empty() || !ports_arr.empty() || !fake_mac.empty() ||
                            mask_mac.has_value() || hide_arp.has_value() ||
                            hide_lan.has_value() || hide_proxy.has_value();
             if (has_net) {
                 if (!adapters_arr.empty()) net_obj["hide_adapters"] = std::move(adapters_arr);
                 if (!ports_arr.empty()) net_obj["hide_ports"] = std::move(ports_arr);
                 if (mask_mac.has_value()) net_obj["mask_mac"] = *mask_mac;
+                if (!fake_mac.empty()) net_obj["fake_mac"] = fake_mac;
                 if (hide_arp.has_value()) net_obj["hide_arp"] = *hide_arp;
                 if (hide_lan.has_value()) net_obj["hide_lan"] = *hide_lan;
                 if (hide_proxy.has_value()) net_obj["hide_proxy"] = *hide_proxy;

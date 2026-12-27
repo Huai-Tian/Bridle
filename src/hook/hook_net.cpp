@@ -300,9 +300,8 @@ bool adapter_matches_hide(const IP_ADAPTER_ADDRESSES* a) {
 }
 
 void mask_mac_bytes(BYTE* addr, ULONG len) {
-    static constexpr BYTE kDummyMac[6] = {0x02, 0x00, 0x00, 0x00, 0x00, 0x01};
     if (len == 6) {
-        std::memcpy(addr, kDummyMac, 6);
+        std::memcpy(addr, state().filter.fake_mac_bytes(), 6);
     }
 }
 

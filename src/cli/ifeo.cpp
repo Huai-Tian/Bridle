@@ -2,7 +2,9 @@
 #include "common/path_util.hpp"
 
 #include <windows.h>
+#include <filesystem>
 #include <set>
+#include <unordered_map>
 
 namespace bridle::ifeo {
 
@@ -30,9 +32,18 @@ std::wstring build_debugger_cmd(const std::wstring& bridle_exe_path) {
 
 bool is_ours(const std::wstring& val, const std::wstring& bridle_exe_path) {
     std::wstring low_val = to_lower_copy(val);
+    if (low_val.find(L"--ifeo-launch") == std::wstring::npos) return false;
     std::wstring low_exe = to_lower_copy(bridle_exe_path);
-    return low_val.find(L"--ifeo-launch") != std::wstring::npos &&
-           low_val.find(low_exe) != std::wstring::npos;
+    if (low_val.find(low_exe) != std::wstring::npos) return true;
+    // Also recognize sibling bridle.exe / bridlew.exe in the same directory so upgrades & reset stay clean.
+    std::filesystem::path dir = std::filesystem::path(bridle_exe_path).parent_path();
+    std::wstring alt1 = to_lower_copy((dir / L"bridle.exe").wstring());
+    std::wstring alt2 = to_lower_copy((dir / L"bridlew.exe").wstring());
+    return low_val.find(alt1) != std::wstring::npos || low_val.find(alt2) != std::wstring::npos;
+}
+
+bool is_exact_debugger(const std::wstring& val, const std::wstring& bridle_exe_path) {
+    return to_lower_copy(val) == to_lower_copy(build_debugger_cmd(bridle_exe_path));
 }
 
 bool query_existing_debugger(const std::wstring& exe_name, std::wstring& out_val) {
@@ -154,14 +165,20 @@ bool reconcile(
     }
 
     auto managed = list_managed(bridle_exe_path);
-    std::set<std::wstring> current;
-    for (const auto& [name, _] : managed) {
-        current.insert(name);
+    std::unordered_map<std::wstring, std::wstring> current;
+    for (const auto& [name, val] : managed) {
+        current[name] = val;
     }
 
     for (const auto& name : desired) {
-        if (current.count(name)) {
-            plan_out.unchanged.push_back(name);
+        auto it = current.find(name);
+        if (it != current.end()) {
+            if (is_exact_debugger(it->second, bridle_exe_path)) {
+                plan_out.unchanged.push_back(name);
+            } else {
+                // Upgrade existing bridle.exe IFEO entry cleanly to bridlew.exe
+                plan_out.to_add.push_back(name);
+            }
             continue;
         }
         std::wstring existing;
@@ -172,7 +189,7 @@ bool reconcile(
         plan_out.to_add.push_back(name);
     }
 
-    for (const auto& name : current) {
+    for (const auto& [name, _] : current) {
         if (!desired.count(name)) {
             plan_out.to_remove.push_back(name);
         }

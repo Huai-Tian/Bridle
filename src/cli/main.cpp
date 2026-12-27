@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <shellapi.h>
 
 #include <cstdio>
 #include <cstring>
@@ -288,9 +289,17 @@ void print_usage() {
 
 } // namespace
 
-int wmain(int argc, wchar_t* argv[]) {
+std::wstring get_launcher_exe_path(const std::wstring& self_exe, const std::wstring& self_dir) {
+    fs::path w_path = fs::path(self_dir) / L"bridlew.exe";
+    std::error_code ec;
+    if (fs::exists(w_path, ec)) return w_path.wstring();
+    return self_exe;
+}
+
+int bridle_entry(int argc, wchar_t* argv[]) {
     std::wstring self_exe = get_self_exe_path();
     std::wstring self_dir = fs::path(self_exe).parent_path().wstring();
+    std::wstring launcher_exe = get_launcher_exe_path(self_exe, self_dir);
     std::wstring home_dir = bridle::cli::get_home_dir(self_dir);
     std::wstring rules_dir = bridle::cli::get_rules_dir(home_dir);
     std::wstring stats_dir = bridle::cli::get_stats_dir(home_dir);
@@ -307,7 +316,7 @@ int wmain(int argc, wchar_t* argv[]) {
         std::wstring target = argv[2];
         std::vector<std::wstring> rest;
         for (int i = 3; i < argc; ++i) rest.emplace_back(argv[i]);
-        return launch_target(self_exe, self_dir, home_dir, target, rest, L"", /*wait=*/false, /*quiet=*/true);
+        return launch_target(launcher_exe, self_dir, home_dir, target, rest, L"", /*wait=*/false, /*quiet=*/true);
     }
     if (first == L"--inject-child") {
         if (argc < 6) return 1;
@@ -362,7 +371,7 @@ int wmain(int argc, wchar_t* argv[]) {
 
         bridle::ifeo::ReconcilePlan plan;
         std::wstring ifeo_err;
-        bridle::ifeo::reconcile(rep.unique_ifeo_names, self_exe, /*dry_run=*/true, plan, ifeo_err);
+        bridle::ifeo::reconcile(rep.unique_ifeo_names, launcher_exe, /*dry_run=*/true, plan, ifeo_err);
 
         auto all_stats = bridle::cli::load_stats(stats_dir, L"");
         std::wstring hook64 = (fs::path(self_dir) / L"bridle_hook64.dll").wstring();
@@ -396,10 +405,20 @@ int wmain(int argc, wchar_t* argv[]) {
                 ro["extends"] = str_vec_to_json(cr.doc.extends);
                 ro["target_include"] = str_vec_to_json(cr.doc.target_include);
                 ro["target_exclude"] = str_vec_to_json(cr.doc.target_exclude);
+                auto opt_mode = [](const std::optional<uint32_t>& m) -> bridle::json::Value {
+                    if (!m.has_value()) return bridle::json::Value(nullptr);
+                    return bridle::json::Value(*m == bridle::kListModeWhitelist ? "whitelist" : "blacklist");
+                };
+                ro["fs_mode"] = opt_mode(cr.doc.fs_mode);
                 ro["fs_hide"] = str_vec_to_json(cr.doc.fs_hide);
                 ro["fs_allow"] = str_vec_to_json(cr.doc.fs_allow);
+                ro["proc_mode"] = opt_mode(cr.doc.proc_mode);
                 ro["proc_hide"] = str_vec_to_json(cr.doc.proc_hide);
+                ro["proc_allow"] = str_vec_to_json(cr.doc.proc_allow);
+                ro["reg_mode"] = opt_mode(cr.doc.reg_mode);
                 ro["reg_hide"] = str_vec_to_json(cr.doc.reg_hide);
+                ro["reg_allow"] = str_vec_to_json(cr.doc.reg_allow);
+                ro["reg_fake_machine_guid"] = cr.doc.reg_fake_machine_guid;
                 ro["net_hide_adapters"] = str_vec_to_json(cr.doc.net_hide_adapters);
                 bridle::json::Array ports_arr;
                 for (uint32_t p : cr.doc.net_hide_ports) ports_arr.emplace_back(static_cast<int64_t>(p));
@@ -408,6 +427,7 @@ int wmain(int argc, wchar_t* argv[]) {
                     return o.has_value() ? bridle::json::Value(*o) : bridle::json::Value(nullptr);
                 };
                 ro["net_mask_mac"] = opt_bool(cr.doc.net_mask_mac);
+                ro["net_fake_mac"] = cr.doc.net_fake_mac;
                 ro["net_hide_arp"] = opt_bool(cr.doc.net_hide_arp);
                 ro["net_hide_lan"] = opt_bool(cr.doc.net_hide_lan);
                 ro["net_hide_proxy"] = opt_bool(cr.doc.net_hide_proxy);
@@ -537,7 +557,7 @@ int wmain(int argc, wchar_t* argv[]) {
         auto rep = rs.discover_targets();
         bridle::ifeo::ReconcilePlan plan;
         std::wstring err;
-        bool ok = bridle::ifeo::reconcile(rep.unique_ifeo_names, self_exe, dry_run, plan, err);
+        bool ok = bridle::ifeo::reconcile(rep.unique_ifeo_names, launcher_exe, dry_run, plan, err);
 
         if (json_mode) {
             bridle::json::Object o;
@@ -576,7 +596,7 @@ int wmain(int argc, wchar_t* argv[]) {
     if (cmd == L"reset") {
         std::vector<std::wstring> removed;
         std::wstring err;
-        bool ok = bridle::ifeo::reset_all(self_exe, removed, err);
+        bool ok = bridle::ifeo::reset_all(launcher_exe, removed, err);
         if (json_mode) {
             bridle::json::Object o;
             o["ok"] = ok;
@@ -739,7 +759,7 @@ int wmain(int argc, wchar_t* argv[]) {
         std::wstring target = args[idx++];
         std::vector<std::wstring> rest;
         for (; idx < args.size(); ++idx) rest.emplace_back(args[idx]);
-        return launch_target(self_exe, self_dir, home_dir, target, rest, rule_file, wait_exit, /*quiet=*/false);
+        return launch_target(launcher_exe, self_dir, home_dir, target, rest, rule_file, wait_exit, /*quiet=*/false);
     }
 
     if (cmd == L"stats") {
@@ -792,3 +812,18 @@ int wmain(int argc, wchar_t* argv[]) {
     print_usage();
     return 1;
 }
+
+#ifdef BRIDLE_WINDOWLESS
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (!argv) return 1;
+    int rc = bridle_entry(argc, argv);
+    LocalFree(argv);
+    return rc;
+}
+#else
+int wmain(int argc, wchar_t* argv[]) {
+    return bridle_entry(argc, argv);
+}
+#endif

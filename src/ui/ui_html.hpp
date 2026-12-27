@@ -421,6 +421,24 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
                     <textarea id="appExtraReg" style="min-height:54px"></textarea>
                   </div>
                 </div>
+                <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:12px">
+                  <div>
+                    <label class="sec-title">黑白名单模式（覆盖模板）</label>
+                    <select id="appListMode">
+                      <option value="inherit">跟随模板</option>
+                      <option value="blacklist">黑名单（仅隐藏指定项）</option>
+                      <option value="whitelist">白名单（仅放行指定项）</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="sec-title">专属放行进程（每行一条）</label>
+                    <textarea id="appAllowProc" style="min-height:54px" placeholder="白名单模式下允许看见的进程"></textarea>
+                  </div>
+                  <div>
+                    <label class="sec-title">专属放行注册表（每行一条）</label>
+                    <textarea id="appAllowReg" style="min-height:54px" placeholder="白名单模式下允许访问的注册表"></textarea>
+                  </div>
+                </div>
                 <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px">
                   <div>
                     <label class="sec-title">系统代理隐藏（覆盖模板）</label>
@@ -453,6 +471,22 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
                       <option value="on">强制开启</option>
                       <option value="off">强制关闭</option>
                     </select>
+                  </div>
+                </div>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px">
+                  <div>
+                    <label class="sec-title">自定义伪装 MAC（留空跟随模板）</label>
+                    <div class="row">
+                      <input type="text" id="appFakeMac" placeholder="如 02:A1:3F:8C:44:19" style="flex:1">
+                      <button class="btn btn-sm" id="btnRandAppMac">随机生成</button>
+                    </div>
+                  </div>
+                  <div>
+                    <label class="sec-title">伪装机器指纹 MachineGuid（留空跟随模板）</label>
+                    <div class="row">
+                      <input type="text" id="appFakeGuid" placeholder="留空不修改，点随机生成新指纹" style="flex:1">
+                      <button class="btn btn-sm" id="btnRandAppGuid">随机生成</button>
+                    </div>
                   </div>
                 </div>
                 <div class="between">
@@ -491,21 +525,31 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
         <div class="detail-col">
           <div class="detail-scroll" id="tplDetailWrap">
             <div class="card">
-              <div class="between" style="margin-bottom:14px">
+              <div class="between" style="margin-bottom:10px">
                 <input type="text" id="tplName" placeholder="模板名称（如 隐私基线）" style="font-size:15px;font-weight:600;max-width:340px">
                 <span class="hint">文件：<span class="mono" id="tplFileHint"></span></span>
               </div>
+              <div class="between" style="margin-bottom:14px;gap:12px">
+                <div class="row">
+                  <span style="font-size:13px;font-weight:600">列表模式：</span>
+                  <select id="tplMode" style="width:auto;min-width:260px">
+                    <option value="blacklist">黑名单模板（隐藏清单项）</option>
+                    <option value="whitelist">白名单模板（仅放行清单项，留空=什么都不给）</option>
+                  </select>
+                </div>
+                <span class="hint" id="tplModeHint"></span>
+              </div>
 
               <div class="subtabs" id="tplSubtabs">
-                <button class="subtab active" data-sub="fs">隐藏文件 / 目录</button>
-                <button class="subtab" data-sub="proc">隐藏进程</button>
-                <button class="subtab" data-sub="reg">隐藏注册表</button>
+                <button class="subtab active" data-sub="fs" id="tabTplFs">隐藏文件 / 目录</button>
+                <button class="subtab" data-sub="proc" id="tabTplProc">隐藏进程</button>
+                <button class="subtab" data-sub="reg" id="tabTplReg">隐藏注册表</button>
                 <button class="subtab" data-sub="net">网络画像</button>
               </div>
 
               <div id="tplStdPane">
                 <div id="tplQuickBar" style="margin-bottom:10px">
-                  <div class="hint" style="margin-bottom:6px">常用隐私项一键勾选：</div>
+                  <div class="hint" id="tplQuickTitle" style="margin-bottom:6px">常用隐私项一键勾选：</div>
                   <div class="chips" id="tplQuickChips"></div>
                 </div>
 
@@ -520,8 +564,25 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
 
               <div id="tplNetPane" style="display:none">
                 <div class="setting-row" id="rowMaskMac">
-                  <div><div>脱敏真实 MAC 地址</div><div class="hint">保留主网卡联网能力，将 MAC 替换为占位值，消除硬件指纹</div></div>
+                  <div><div>脱敏真实 MAC 地址</div><div class="hint">保留主网卡联网能力，将 MAC 替换为下方自定义/随机伪装值</div></div>
                   <label class="switch"><input type="checkbox" id="tplMaskMac"><span class="slider"></span></label>
+                </div>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0 12px">
+                  <div>
+                    <label class="sec-title">伪装 MAC 地址（开启 MAC 脱敏时生效）</label>
+                    <div class="row">
+                      <input type="text" id="tplFakeMac" placeholder="默认 02:00:00:00:00:01" style="flex:1">
+                      <button class="btn btn-sm" id="btnRandTplMac">随机生成</button>
+                    </div>
+                  </div>
+                  <div>
+                    <label class="sec-title">伪装机器指纹 MachineGuid（不报错、返回假值）</label>
+                    <div class="row">
+                      <input type="text" id="tplFakeGuid" placeholder="留空=读取真实值，点随机生成假指纹" style="flex:1">
+                      <button class="btn btn-sm" id="btnRandTplGuid">随机生成</button>
+                      <button class="btn btn-sm" id="btnClearTplGuid">清空</button>
+                    </div>
+                  </div>
                 </div>
                 <div class="setting-row" id="rowHideArp">
                   <div><div>隐藏局域网 ARP 邻居表</div><div class="hint">阻止通过 ARP 缓存枚举同网段 / 同机房在线主机</div></div>
@@ -643,6 +704,19 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
     { label: 'Edge 数据', val: '%LOCALAPPDATA%\\Microsoft\\Edge\\User Data' },
     { label: 'Firefox 配置', val: '%APPDATA%\\Mozilla\\Firefox\\Profiles' },
     { label: '密钥后缀正则 (.kdbx/.pem)', val: 're:.*\\.(kdbx|pem|p12|pfx)$' }
+  ];
+  const QUICK_WL_FS = [
+    { label: '+ C:\\Windows', val: 'C:\\Windows' },
+    { label: '+ %TEMP%', val: '%TEMP%' },
+    { label: '+ ProgramData\\Microsoft', val: 'C:\\ProgramData\\Microsoft' },
+    { label: '+ Common Files', val: 'C:\\Program Files\\Common Files' }
+  ];
+  const QUICK_WL_REG = [
+    { label: '+ HKLM\\System', val: 'HKLM\\System' },
+    { label: '+ HKLM\\Software\\Microsoft', val: 'HKLM\\Software\\Microsoft' },
+    { label: '+ HKLM\\Software\\Classes', val: 'HKLM\\Software\\Classes' },
+    { label: '+ HKCU\\Software\\Microsoft', val: 'HKCU\\Software\\Microsoft' },
+    { label: '+ HKCU\\Control Panel', val: 'HKCU\\Control Panel' }
   ];
 
   function rpc(action, payload) {
@@ -903,10 +977,16 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
     const sel = new Set((curApp && curApp.extends) || []);
     tpls.forEach(t => {
       const on = sel.has(t.id);
+      const isWL = t.fs_mode === 'whitelist' || t.proc_mode === 'whitelist' || t.reg_mode === 'whitelist';
       const row = mk('div', 'setting-row' + (on ? ' checked' : ''));
       const info = mk('div');
-      info.appendChild(mk('div', '', t.name || t.id));
-      const sum = '文件 ' + (t.fs_hide || []).length + ' · 进程 ' + (t.proc_hide || []).length + ' · 注册表 ' + (t.reg_hide || []).length;
+      const titleRow = mk('div', 'row');
+      titleRow.appendChild(mk('span', '', t.name || t.id));
+      titleRow.appendChild(mk('span', 'pill ' + (isWL ? 'pill-warn' : 'pill-ok'), isWL ? '白名单' : '黑名单'));
+      info.appendChild(titleRow);
+      const sum = isWL
+        ? ('仅放行：文件 ' + (t.fs_allow || []).length + ' · 进程 ' + (t.proc_allow || []).length + ' · 注册表 ' + (t.reg_allow || []).length)
+        : ('隐藏：文件 ' + (t.fs_hide || []).length + ' · 进程 ' + (t.proc_hide || []).length + ' · 注册表 ' + (t.reg_hide || []).length);
       info.appendChild(mk('div', 'hint', sum));
       row.appendChild(info);
 
@@ -930,6 +1010,20 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
     });
   }
 
+  function genRandomMac() {
+    const b = new Uint8Array(6);
+    crypto.getRandomValues(b);
+    b[0] = (b[0] & 0xFE) | 0x02; // locally administered unicast MAC
+    return Array.from(b, x => x.toString(16).padStart(2, '0').toUpperCase()).join(':');
+  }
+  function genRandomGuid() {
+    const b = new Uint8Array(16);
+    crypto.getRandomValues(b);
+    b[6] = (b[6] & 0x0F) | 0x40;
+    b[8] = (b[8] & 0x3F) | 0x80;
+    const h = Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
+    return h.slice(0,8)+'-'+h.slice(8,12)+'-'+h.slice(12,16)+'-'+h.slice(16,20)+'-'+h.slice(20);
+  }
   function optToTri(v) { return v === true ? 'on' : (v === false ? 'off' : 'inherit'); }
   function triToOpt(v) { return v === 'on' ? true : (v === 'off' ? false : null); }
 
@@ -945,10 +1039,16 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
     document.getElementById('appExtraFs').value = (curApp.fs_hide || []).join('\n');
     document.getElementById('appExtraProc').value = (curApp.proc_hide || []).join('\n');
     document.getElementById('appExtraReg').value = (curApp.reg_hide || []).join('\n');
+    document.getElementById('appAllowProc').value = (curApp.proc_allow || []).join('\n');
+    document.getElementById('appAllowReg').value = (curApp.reg_allow || []).join('\n');
+    const appMode = curApp.fs_mode || curApp.proc_mode || curApp.reg_mode || 'inherit';
+    document.getElementById('appListMode').value = appMode;
     document.getElementById('appNetHideProxy').value = optToTri(curApp.net_hide_proxy);
     document.getElementById('appNetHideLan').value = optToTri(curApp.net_hide_lan);
     document.getElementById('appNetMaskMac').value = optToTri(curApp.net_mask_mac);
     document.getElementById('appNetHideArp').value = optToTri(curApp.net_hide_arp);
+    document.getElementById('appFakeMac').value = curApp.net_fake_mac || '';
+    document.getElementById('appFakeGuid').value = curApp.reg_fake_machine_guid || '';
     document.getElementById('appFileHint').textContent = 'rules/' + curApp.id + '.json';
     document.getElementById('appAdv').open = false;
     renderAppTargets();
@@ -978,7 +1078,8 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
       extends: hasBase ? ['privacy-baseline'] : [],
       target_include: [path],
       target_exclude: ['*\\uninst*.exe'],
-      fs_hide: [], fs_allow: selfDir ? [selfDir] : [], proc_hide: [], reg_hide: [],
+      fs_hide: [], fs_allow: selfDir ? [selfDir] : [], proc_hide: [], proc_allow: [], reg_hide: [], reg_allow: [],
+      fs_mode: null, proc_mode: null, reg_mode: null,
       net_mask_mac: null, net_hide_arp: null, net_hide_lan: null, net_hide_proxy: null
     };
     selectApp(draft);
@@ -993,10 +1094,19 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
     curApp.fs_hide = splitLines(document.getElementById('appExtraFs').value);
     curApp.proc_hide = splitLines(document.getElementById('appExtraProc').value);
     curApp.reg_hide = splitLines(document.getElementById('appExtraReg').value);
+    curApp.proc_allow = splitLines(document.getElementById('appAllowProc').value);
+    curApp.reg_allow = splitLines(document.getElementById('appAllowReg').value);
+    const lm = document.getElementById('appListMode').value;
+    const lmVal = (lm === 'blacklist' || lm === 'whitelist') ? lm : null;
+    curApp.fs_mode = lmVal;
+    curApp.proc_mode = lmVal;
+    curApp.reg_mode = lmVal;
     curApp.net_hide_proxy = triToOpt(document.getElementById('appNetHideProxy').value);
     curApp.net_hide_lan = triToOpt(document.getElementById('appNetHideLan').value);
     curApp.net_mask_mac = triToOpt(document.getElementById('appNetMaskMac').value);
     curApp.net_hide_arp = triToOpt(document.getElementById('appNetHideArp').value);
+    curApp.net_fake_mac = document.getElementById('appFakeMac').value.trim();
+    curApp.reg_fake_machine_guid = document.getElementById('appFakeGuid').value.trim();
     if (!curApp.target_include || curApp.target_include.length === 0) {
       toast('请至少保留一个目标目录或程序', 'err');
       return;
@@ -1018,11 +1128,16 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
 
     static constexpr const char* kJs3 = R"BRIDLE_HTML(
   /* -------- Templates (HMA-OSS style) -------- */
+  function isTplWhitelist(t) {
+    return !!t && (t.fs_mode === 'whitelist' || t.proc_mode === 'whitelist' || t.reg_mode === 'whitelist');
+  }
+
   function tplArrayRef() {
     if (!curTpl) return [];
-    if (tplSub === 'fs') return curTpl.fs_hide;
-    if (tplSub === 'proc') return curTpl.proc_hide;
-    return curTpl.reg_hide;
+    const wl = isTplWhitelist(curTpl);
+    if (tplSub === 'fs') return wl ? curTpl.fs_allow : curTpl.fs_hide;
+    if (tplSub === 'proc') return wl ? curTpl.proc_allow : curTpl.proc_hide;
+    return wl ? curTpl.reg_allow : curTpl.reg_hide;
   }
 
   function renderTplList() {
@@ -1034,10 +1149,19 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
       return;
     }
     tpls.forEach(t => {
+      const wl = isTplWhitelist(t);
       const card = mk('div', 'list-card' + (curTpl && curTpl.id === t.id ? ' selected' : ''));
-      card.appendChild(mk('div', 'list-card-name', t.name || t.id));
-      const cnt = (t.fs_hide || []).length + (t.proc_hide || []).length + (t.reg_hide || []).length;
-      card.appendChild(mk('div', 'list-card-sub', '共 ' + cnt + ' 条隐藏项 · ' + t.id + '.json'));
+      const head = mk('div', 'between');
+      head.appendChild(mk('div', 'list-card-name', t.name || t.id));
+      head.appendChild(mk('span', 'pill ' + (wl ? 'pill-warn' : 'pill-ok'), wl ? '白名单' : '黑名单'));
+      card.appendChild(head);
+      const cnt = wl
+        ? ((t.fs_allow || []).length + (t.proc_allow || []).length + (t.reg_allow || []).length)
+        : ((t.fs_hide || []).length + (t.proc_hide || []).length + (t.reg_hide || []).length);
+      const desc = wl
+        ? (cnt === 0 ? '白名单留空（什么都不给）' : ('仅放行 ' + cnt + ' 项'))
+        : ('共 ' + cnt + ' 条隐藏项');
+      card.appendChild(mk('div', 'list-card-sub', desc + ' · ' + t.id + '.json'));
       card.addEventListener('click', () => selectTpl(t));
       list.appendChild(card);
     });
@@ -1046,6 +1170,8 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
   function renderTplNetPane() {
     if (!curTpl) return;
     document.getElementById('tplMaskMac').checked = !!curTpl.net_mask_mac;
+    document.getElementById('tplFakeMac').value = curTpl.net_fake_mac || '';
+    document.getElementById('tplFakeGuid').value = curTpl.reg_fake_machine_guid || '';
     document.getElementById('tplHideArp').checked = !!curTpl.net_hide_arp;
     document.getElementById('tplHideLan').checked = !!curTpl.net_hide_lan;
     document.getElementById('tplHideProxy').checked = !!curTpl.net_hide_proxy;
@@ -1090,25 +1216,40 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
   }
 
   function renderTplItems() {
+    if (!curTpl) return;
+    const wl = isTplWhitelist(curTpl);
+    document.getElementById('tplMode').value = wl ? 'whitelist' : 'blacklist';
+    document.getElementById('tplModeHint').textContent = wl
+      ? '默认全部不可见，仅放行下方清单（留空即彻底什么都不给）'
+      : '默认全部可见，仅隐藏下方清单中的敏感项';
+    document.getElementById('tabTplFs').textContent = wl ? '允许文件 / 目录' : '隐藏文件 / 目录';
+    document.getElementById('tabTplProc').textContent = wl ? '允许进程' : '隐藏进程';
+    document.getElementById('tabTplReg').textContent = wl ? '允许注册表' : '隐藏注册表';
+
     const isNet = tplSub === 'net';
     document.getElementById('tplStdPane').style.display = isNet ? 'none' : 'block';
     document.getElementById('tplNetPane').style.display = isNet ? 'block' : 'none';
     if (isNet) { renderTplNetPane(); return; }
 
     const qBar = document.getElementById('tplQuickBar');
+    const qTitle = document.getElementById('tplQuickTitle');
     const pickBtn = document.getElementById('btnTplPickDir');
     const inp = document.getElementById('tplAddInput');
-    qBar.style.display = tplSub === 'fs' ? 'block' : 'none';
+    const quickList = wl
+      ? (tplSub === 'fs' ? QUICK_WL_FS : (tplSub === 'reg' ? QUICK_WL_REG : []))
+      : (tplSub === 'fs' ? QUICK_FS : []);
+    qBar.style.display = quickList.length ? 'block' : 'none';
+    qTitle.textContent = wl ? '可选运行底座快捷放行（不选即什么都不给）：' : '常用隐私项一键勾选：';
     pickBtn.style.display = tplSub === 'fs' ? 'inline-block' : 'none';
-    inp.placeholder = tplSub === 'fs' ? '输入文件夹/文件路径或 re:正则...'
-                    : (tplSub === 'proc' ? '输入进程名（如 KeePass*.exe）或 re:正则...'
-                                         : '输入注册表键（如 HKCU\\Software\\...）或 re:正则...');
+    inp.placeholder = tplSub === 'fs' ? (wl ? '输入允许访问的目录/文件或 re:正则...' : '输入隐藏文件夹/文件路径或 re:正则...')
+                    : (tplSub === 'proc' ? (wl ? '输入允许看见的进程名（如 explorer.exe）...' : '输入隐藏进程名（如 KeePass*.exe）...')
+                                         : (wl ? '输入允许访问的注册表键（如 HKCU\\Software\\MyApp）...' : '输入隐藏注册表键（如 HKCU\\Software\\...）...'));
 
     const arr = tplArrayRef();
-    if (tplSub === 'fs') {
+    if (quickList.length) {
       const chips = document.getElementById('tplQuickChips');
       clearEl(chips);
-      QUICK_FS.forEach(q => {
+      quickList.forEach(q => {
         const on = arr.includes(q.val);
         const ch = mk('span', 'chip' + (on ? ' on' : ''), q.label);
         ch.addEventListener('click', () => {
@@ -1124,7 +1265,9 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
     const box = document.getElementById('tplItemsList');
     clearEl(box);
     if (arr.length === 0) {
-      box.appendChild(mk('div', 'empty', '此分类下暂无隐藏条目'));
+      box.appendChild(mk('div', 'empty', wl
+        ? '白名单为空 —— 此维度下目标程序将看不到任何条目（什么都不给）'
+        : '此分类下暂无隐藏条目'));
       return;
     }
     arr.forEach((v, idx) => {
@@ -1148,10 +1291,17 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
     curTpl = JSON.parse(JSON.stringify(t));
     curTpl.old_id = t.id;
     curTpl.fs_hide = curTpl.fs_hide || [];
+    curTpl.fs_allow = curTpl.fs_allow || [];
     curTpl.proc_hide = curTpl.proc_hide || [];
+    curTpl.proc_allow = curTpl.proc_allow || [];
     curTpl.reg_hide = curTpl.reg_hide || [];
+    curTpl.reg_allow = curTpl.reg_allow || [];
     curTpl.net_hide_adapters = curTpl.net_hide_adapters || [];
     curTpl.net_hide_ports = curTpl.net_hide_ports || [];
+    const m = isTplWhitelist(curTpl) ? 'whitelist' : 'blacklist';
+    curTpl.fs_mode = m;
+    curTpl.proc_mode = m;
+    curTpl.reg_mode = m;
     document.getElementById('tplName').value = curTpl.name || curTpl.id;
     document.getElementById('tplFileHint').textContent = 'rules/' + curTpl.id + '.json';
     renderTplList();
@@ -1164,7 +1314,13 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
     curTpl.enabled = true;
     curTpl.target_include = [];
     curTpl.target_exclude = [];
+    const m = document.getElementById('tplMode').value === 'whitelist' ? 'whitelist' : 'blacklist';
+    curTpl.fs_mode = m;
+    curTpl.proc_mode = m;
+    curTpl.reg_mode = m;
     curTpl.net_mask_mac = document.getElementById('tplMaskMac').checked;
+    curTpl.net_fake_mac = document.getElementById('tplFakeMac').value.trim();
+    curTpl.reg_fake_machine_guid = document.getElementById('tplFakeGuid').value.trim();
     curTpl.net_hide_arp = document.getElementById('tplHideArp').checked;
     curTpl.net_hide_lan = document.getElementById('tplHideLan').checked;
     curTpl.net_hide_proxy = document.getElementById('tplHideProxy').checked;
@@ -1337,9 +1493,18 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
     tplSub = b.dataset.sub;
     renderTplItems();
   }));
+  document.getElementById('tplMode').addEventListener('change', (e) => {
+    if (!curTpl) return;
+    const m = e.target.value === 'whitelist' ? 'whitelist' : 'blacklist';
+    curTpl.fs_mode = m;
+    curTpl.proc_mode = m;
+    curTpl.reg_mode = m;
+    renderTplList();
+    renderTplItems();
+  });
   document.getElementById('btnNewTpl').addEventListener('click', () => {
     const id = makeUniqueId('custom-template', 'tpl');
-    selectTpl({ id, old_id: '', name: '自定义模板', enabled: true, has_targets: false, fs_hide: [], fs_allow: [], proc_hide: [], reg_hide: [] });
+    selectTpl({ id, old_id: '', name: '自定义模板', enabled: true, has_targets: false, fs_mode: 'blacklist', proc_mode: 'blacklist', reg_mode: 'blacklist', fs_hide: [], fs_allow: [], proc_hide: [], proc_allow: [], reg_hide: [], reg_allow: [] });
     document.getElementById('tplName').focus();
   });
   document.getElementById('btnTplPickDir').addEventListener('click', async () => {
@@ -1407,10 +1572,42 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
     document.getElementById('audit-logs').style.display = b.dataset.sub === 'logs' ? 'block' : 'none';
     document.getElementById('audit-check').style.display = b.dataset.sub === 'check' ? 'block' : 'none';
   }));
+  document.getElementById('btnRandAppMac').addEventListener('click', () => {
+    document.getElementById('appFakeMac').value = genRandomMac();
+    if (document.getElementById('appNetMaskMac').value === 'off') document.getElementById('appNetMaskMac').value = 'on';
+  });
+  document.getElementById('btnRandAppGuid').addEventListener('click', () => {
+    document.getElementById('appFakeGuid').value = genRandomGuid();
+  });
+  document.getElementById('btnRandTplMac').addEventListener('click', () => {
+    const v = genRandomMac();
+    document.getElementById('tplFakeMac').value = v;
+    document.getElementById('tplMaskMac').checked = true;
+    if (curTpl) { curTpl.net_fake_mac = v; curTpl.net_mask_mac = true; }
+  });
+  document.getElementById('btnRandTplGuid').addEventListener('click', () => {
+    const v = genRandomGuid();
+    document.getElementById('tplFakeGuid').value = v;
+    if (curTpl) curTpl.reg_fake_machine_guid = v;
+  });
+  document.getElementById('btnClearTplGuid').addEventListener('click', () => {
+    document.getElementById('tplFakeGuid').value = '';
+    if (curTpl) curTpl.reg_fake_machine_guid = '';
+  });
+  document.getElementById('tplFakeMac').addEventListener('input', (e) => { if (curTpl) curTpl.net_fake_mac = e.target.value.trim(); });
+  document.getElementById('tplFakeGuid').addEventListener('input', (e) => { if (curTpl) curTpl.reg_fake_machine_guid = e.target.value.trim(); });
   document.getElementById('statsFilter').addEventListener('input', renderStats);
   document.getElementById('btnRefreshStats').addEventListener('click', async () => {
-    try { await refreshAll(); toast('已刷新拦截记录', 'ok'); }
-    catch (e) { toast(e.message, 'err'); }
+    const btn = document.getElementById('btnRefreshStats');
+    btn.disabled = true;
+    btn.textContent = '刷新中...';
+    try {
+      const r = await rpc('getStats');
+      if (state) state.stats = r.stats || [];
+      renderStats();
+      toast('已刷新拦截记录', 'ok');
+    } catch (e) { toast(e.message, 'err'); }
+    finally { btn.disabled = false; btn.textContent = '刷新记录'; }
   });
   document.getElementById('btnClearStats').addEventListener('click', async () => {
     try { await rpc('clearStats'); toast('已清空拦截记录', 'ok'); await refreshAll(); }

@@ -32,6 +32,9 @@ $DistTests = Join-Path $Dist "tests"
 New-Item -ItemType Directory -Force -Path $Dist, $DistRules, $DistTests | Out-Null
 
 Copy-Item -Force (Join-Path $Root "build\x64\$Config\bridle.exe") $Dist
+if (Test-Path (Join-Path $Root "build\x64\$Config\bridlew.exe")) {
+    Copy-Item -Force (Join-Path $Root "build\x64\$Config\bridlew.exe") $Dist
+}
 if (Test-Path (Join-Path $Root "build\x64\$Config\bridle-ui.exe")) {
     Copy-Item -Force (Join-Path $Root "build\x64\$Config\bridle-ui.exe") $Dist
 }

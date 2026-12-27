@@ -3,9 +3,13 @@
 #include <objbase.h>
 #include <shellapi.h>
 
+#include <condition_variable>
+#include <deque>
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 
 #include "common/mini_json.hpp"
 #include "common/path_util.hpp"
@@ -18,15 +22,57 @@ namespace fs = std::filesystem;
 namespace {
 
 constexpr DWORD kDwmwaUseImmersiveDarkMode = 20;
+constexpr UINT kWmRpcReply = WM_APP + 1;
 
 struct AppWindow {
     HWND hwnd{nullptr};
     bridle::wv2::ICoreWebView2Controller* controller{nullptr};
     bridle::wv2::ICoreWebView2* webview{nullptr};
     std::unique_ptr<bridle::ui::CoreBridge> bridge;
+
+    std::mutex rpc_mu;
+    std::condition_variable rpc_cv;
+    std::deque<std::string> rpc_queue;
+    bool rpc_stop{false};
+    std::thread rpc_thread;
 };
 
 AppWindow g_app;
+
+void start_rpc_worker() {
+    g_app.rpc_thread = std::thread([]() {
+        for (;;) {
+            std::string req;
+            {
+                std::unique_lock<std::mutex> lk(g_app.rpc_mu);
+                g_app.rpc_cv.wait(lk, []() { return g_app.rpc_stop || !g_app.rpc_queue.empty(); });
+                if (g_app.rpc_stop && g_app.rpc_queue.empty()) break;
+                req = std::move(g_app.rpc_queue.front());
+                g_app.rpc_queue.pop_front();
+            }
+            if (!g_app.bridge) continue;
+            std::string resp_u8 = g_app.bridge->handle_message(req);
+            auto* resp_w = new std::wstring(bridle::utf8_to_wide(resp_u8));
+            if (!g_app.hwnd || !PostMessageW(g_app.hwnd, kWmRpcReply, 0, reinterpret_cast<LPARAM>(resp_w))) {
+                delete resp_w;
+            }
+        }
+    });
+}
+
+void stop_rpc_worker() {
+    {
+        std::lock_guard<std::mutex> lk(g_app.rpc_mu);
+        g_app.rpc_stop = true;
+    }
+    g_app.rpc_cv.notify_all();
+    if (g_app.rpc_thread.joinable()) g_app.rpc_thread.join();
+}
+
+bool is_ui_thread_only_action(const std::string& req_u8) {
+    return req_u8.find("\"pickFolder\"") != std::string::npos ||
+           req_u8.find("\"pickExe\"") != std::string::npos;
+}
 
 bool is_system_dark_mode() {
     HKEY hKey = nullptr;
@@ -104,6 +150,17 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         return 0;
     }
 
+    case kWmRpcReply: {
+        auto* resp_w = reinterpret_cast<std::wstring*>(lParam);
+        if (resp_w) {
+            if (g_app.webview) {
+                g_app.webview->PostWebMessageAsJson(resp_w->c_str());
+            }
+            delete resp_w;
+        }
+        return 0;
+    }
+
     case WM_DESTROY:
         if (g_app.controller) {
             g_app.controller->Close();
@@ -165,9 +222,17 @@ void init_webview(HWND hwnd) {
                                 if (SUCCEEDED(args->TryGetWebMessageAsString(&raw)) && raw) {
                                     std::string req_u8 = bridle::wide_to_utf8(raw);
                                     CoTaskMemFree(raw);
-                                    std::string resp_u8 = g_app.bridge->handle_message(req_u8);
-                                    std::wstring resp_w = bridle::utf8_to_wide(resp_u8);
-                                    sender->PostWebMessageAsJson(resp_w.c_str());
+                                    if (is_ui_thread_only_action(req_u8)) {
+                                        std::string resp_u8 = g_app.bridge->handle_message(req_u8);
+                                        std::wstring resp_w = bridle::utf8_to_wide(resp_u8);
+                                        sender->PostWebMessageAsJson(resp_w.c_str());
+                                    } else {
+                                        {
+                                            std::lock_guard<std::mutex> lk(g_app.rpc_mu);
+                                            g_app.rpc_queue.push_back(std::move(req_u8));
+                                        }
+                                        g_app.rpc_cv.notify_one();
+                                    }
                                 }
                                 return S_OK;
                             });
@@ -234,6 +299,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
 
     g_app.hwnd = hwnd;
     g_app.bridge = std::make_unique<bridle::ui::CoreBridge>(hwnd, get_self_dir());
+    start_rpc_worker();
 
     apply_titlebar_theme(hwnd);
     DragAcceptFiles(hwnd, TRUE);
@@ -248,6 +314,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
         DispatchMessageW(&msg);
     }
 
+    stop_rpc_worker();
     g_app.bridge.reset();
     CoUninitialize();
     return static_cast<int>(msg.wParam);

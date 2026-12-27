@@ -29,6 +29,8 @@ constexpr ULONG kObjectNameInformation = 1;
 constexpr ULONG kKeyBasicInformation = 0;
 constexpr ULONG kKeyNodeInformation = 1;
 constexpr ULONG kKeyNameInformation = 3;
+constexpr ULONG kKeyValueFullInformation = 1;
+constexpr ULONG kKeyValuePartialInformation = 2;
 
 // Process system information classes
 constexpr ULONG kSystemProcessInformation = 5;
@@ -196,6 +198,22 @@ struct KEY_NAME_INFORMATION_T {
     WCHAR Name[1];
 };
 
+struct KEY_VALUE_FULL_INFORMATION_T {
+    ULONG TitleIndex;
+    ULONG Type;
+    ULONG DataOffset;
+    ULONG DataLength;
+    ULONG NameLength;
+    WCHAR Name[1];
+};
+
+struct KEY_VALUE_PARTIAL_INFORMATION_T {
+    ULONG TitleIndex;
+    ULONG Type;
+    ULONG DataLength;
+    UCHAR Data[1];
+};
+
 // Function pointer typedefs for ntdll / kernelbase hooks
 using FnNtCreateFile = NTSTATUS(NTAPI*)(
     PHANDLE FileHandle,
@@ -282,6 +300,14 @@ using FnNtEnumerateKey = NTSTATUS(NTAPI*)(
     ULONG Index,
     ULONG KeyInformationClass,
     PVOID KeyInformation,
+    ULONG Length,
+    PULONG ResultLength);
+
+using FnNtQueryValueKey = NTSTATUS(NTAPI*)(
+    HANDLE KeyHandle,
+    PUNICODE_STRING ValueName,
+    ULONG KeyValueInformationClass,
+    PVOID KeyValueInformation,
     ULONG Length,
     PULONG ResultLength);
 

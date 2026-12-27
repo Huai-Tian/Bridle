@@ -23,14 +23,21 @@ struct RuleDocument {
     std::vector<std::string> target_include;
     std::vector<std::string> target_exclude;
 
+    std::optional<uint32_t> fs_mode;
     std::vector<std::string> fs_hide;
     std::vector<std::string> fs_allow;
+    std::optional<uint32_t> proc_mode;
     std::vector<std::string> proc_hide;
+    std::vector<std::string> proc_allow;
+    std::optional<uint32_t> reg_mode;
     std::vector<std::string> reg_hide;
+    std::vector<std::string> reg_allow;
+    std::string reg_fake_machine_guid;
 
     std::vector<std::string> net_hide_adapters;
     std::vector<uint32_t> net_hide_ports;
     std::optional<bool> net_mask_mac;
+    std::string net_fake_mac;
     std::optional<bool> net_hide_arp;
     std::optional<bool> net_hide_lan;
     std::optional<bool> net_hide_proxy;

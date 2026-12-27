@@ -51,6 +51,7 @@ void install_hooks() {
         st.orig_nt_open_key = reinterpret_cast<nt::FnNtOpenKey>(GetProcAddress(hNt, "NtOpenKey"));
         st.orig_nt_open_key_ex = reinterpret_cast<nt::FnNtOpenKeyEx>(GetProcAddress(hNt, "NtOpenKeyEx"));
         st.orig_nt_enumerate_key = reinterpret_cast<nt::FnNtEnumerateKey>(GetProcAddress(hNt, "NtEnumerateKey"));
+    st.orig_nt_query_value_key = reinterpret_cast<nt::FnNtQueryValueKey>(GetProcAddress(hNt, "NtQueryValueKey"));
     }
 
     // Always hook CreateProcessInternalW so any process launched by the target inherits the policy.
@@ -90,6 +91,7 @@ void install_hooks() {
     attach_and_track(st.orig_nt_open_key, HookedNtOpenKey);
     attach_and_track(st.orig_nt_open_key_ex, HookedNtOpenKeyEx);
     attach_and_track(st.orig_nt_enumerate_key, HookedNtEnumerateKey);
+    attach_and_track(st.orig_nt_query_value_key, HookedNtQueryValueKey);
     attach_and_track(st.orig_create_process_internal_w, HookedCreateProcessInternalW);
 
     if (DetourTransactionCommit() == NO_ERROR) {

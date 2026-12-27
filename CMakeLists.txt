@@ -96,6 +96,33 @@ if(BRIDLE_ARCH STREQUAL "x64")
         )
     endif()
 
+    # bridlew.exe (x64): windowless launcher for IFEO / child-injection (zero console flash)
+    add_executable(bridlew WIN32
+        src/cli/main.cpp
+        src/cli/rule_engine.cpp
+        src/cli/ifeo.cpp
+        resources/bridle.rc
+    )
+    target_include_directories(bridlew PRIVATE src)
+    target_compile_definitions(bridlew PRIVATE
+        UNICODE
+        _UNICODE
+        WIN32_LEAN_AND_MEAN
+        NOMINMAX
+        BRIDLE_WINDOWLESS
+    )
+    target_link_libraries(bridlew PRIVATE advapi32 psapi shell32)
+    list(APPEND BRIDLE_TARGETS bridlew)
+
+    if(MSVC)
+        target_link_options(bridlew PRIVATE
+            /SUBSYSTEM:WINDOWS
+            /MANIFEST:EMBED
+            /MANIFESTUAC:NO
+            "/MANIFESTINPUT:${CMAKE_CURRENT_SOURCE_DIR}/app.manifest"
+        )
+    endif()
+
     if(BRIDLE_BUILD_UI)
         add_executable(bridle-ui WIN32
             src/ui/main.cpp

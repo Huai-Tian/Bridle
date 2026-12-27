@@ -247,10 +247,55 @@ try {
     Assert-Contains $statsOut "[externalprobe64.exe]" "Stats records out-of-dir x64 process"
     Assert-Contains $statsOut "(net)" "Stats records network blocks"
 
-    Write-Host "`n[10/10] Live IFEO apply -> transparent double-click launch -> same-name non-target passthrough -> reset..."
+    Write-Host "`n[10/11] Whitelist mode (zero-allow gives nothing + scoped allow preserves ancestor traversal)..."
+    $WlZeroRule = Join-Path $Tmp "wl_zero.json"
+    @{
+        version = 1
+        name    = "WL Zero"
+        enabled = $true
+        mode    = "whitelist"
+        restrict = @{
+            fs       = @{ allow = @() }
+            process  = @{ allow = @() }
+            registry = @{ allow = @() }
+        }
+    } | ConvertTo-Json -Depth 6 | Set-Content -Path $WlZeroRule -Encoding UTF8
+
+    $outWl0 = (& $Bridle run --wait --rule $WlZeroRule $Suite64 --tag WL0 @CommonArgs 2>&1 | Out-String)
+    Assert-Contains $outWl0 "[WL0:x64] DIR_SEES_VISIBLE:NO" "WL0 hides even normal visible folder"
+    Assert-Contains $outWl0 "[WL0:x64] OPEN_ALLOWED:NO" "WL0 blocks opening file when allow is empty"
+    Assert-Contains $outWl0 "[WL0:x64] PROC_TOOLHELP:NO" "WL0 hides svchost in Toolhelp"
+    Assert-Contains $outWl0 "[WL0:x64] PROC_PSAPI:NO" "WL0 hides svchost in PSAPI"
+    Assert-Contains $outWl0 "[WL0:x64] REG_ENUM_VISIBLE:NO" "WL0 hides visible reg key when allow is empty"
+
+    $WlScopedRule = Join-Path $Tmp "wl_scoped.json"
+    @{
+        version = 1
+        name    = "WL Scoped"
+        enabled = $true
+        mode    = "whitelist"
+        restrict = @{
+            fs       = @{ allow = @($VisibleDir, $AllowedSub) }
+            process  = @{ allow = @("svchost.exe") }
+            registry = @{ allow = @("HKCU\$RegParent\VisibleSibling") }
+        }
+    } | ConvertTo-Json -Depth 6 | Set-Content -Path $WlScopedRule -Encoding UTF8
+
+    $outWlS = (& $Bridle run --wait --rule $WlScopedRule $Suite64 --tag WLS @CommonArgs 2>&1 | Out-String)
+    Assert-Contains $outWlS "[WLS:x64] DIR_SEES_VISIBLE:YES" "WLS ancestor traversal exposes allowed dir"
+    Assert-Contains $outWlS "[WLS:x64] OPEN_ALLOWED:YES" "WLS opens explicitly allowed file"
+    Assert-Contains $outWlS "[WLS:x64] DIR_SEES_HIDDEN:YES" "WLS ancestor traversal exposes parent of allowed sub-dir"
+    Assert-Contains $outWlS "[WLS:x64] OPEN_HIDDEN:NO" "WLS blocks non-allowed file inside ancestor dir"
+    Assert-Contains $outWlS "[WLS:x64] DIR_SEES_REGEX:NO" "WLS hides non-allowed sibling file"
+    Assert-Contains $outWlS "[WLS:x64] PROC_TOOLHELP:YES" "WLS allows explicitly whitelisted svchost"
+    Assert-Contains $outWlS "[WLS:x64] REG_ENUM_VISIBLE:YES" "WLS ancestor traversal exposes allowed reg key"
+    Assert-Contains $outWlS "[WLS:x64] REG_ENUM_HIDDEN:NO" "WLS hides non-allowed sibling reg key"
+    Assert-Contains $outWlS "[WLS:x64] REG_OPEN_HIDDEN:NO" "WLS blocks opening non-allowed reg key"
+
+    Write-Host "`n[11/11] Live IFEO apply -> transparent double-click launch -> same-name non-target passthrough -> reset..."
     if (-not $IsAdmin) {
         if ($RequireAdmin) {
-            throw "Suite [10/10] requires Administrator privileges (-RequireAdmin set)."
+            throw "Suite [11/11] requires Administrator privileges (-RequireAdmin set)."
         }
         Write-Host "  SKIP: Not running as Administrator (run elevated or in CI to execute live IFEO suite)." -ForegroundColor Yellow
     } else {

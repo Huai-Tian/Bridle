@@ -290,7 +290,7 @@ inline bool literal_path_matches(std::wstring_view pattern, std::wstring_view no
     return false;
 }
 
-// Glob path match: also matches descendants of a matched directory glob.
+// Glob path match: also matches descendants of a matched directory/key glob.
 inline bool glob_path_matches(std::wstring_view pattern, std::wstring_view norm_path) {
     if (pattern.empty() || norm_path.empty()) return false;
     if (wildcard_match(pattern, norm_path)) return true;
@@ -298,6 +298,34 @@ inline bool glob_path_matches(std::wstring_view pattern, std::wstring_view norm_
     if (child_pat.back() != L'\\') child_pat.push_back(L'\\');
     child_pat.push_back(L'*');
     return wildcard_match(child_pat, norm_path);
+}
+
+// Returns true if norm_path is a strict or equal segment-wise ancestor of glob pattern
+// (e.g. "\registry\user\s-1-5\software" is an ancestor of "\registry\user\*\software\mytool").
+inline bool glob_path_is_ancestor(std::wstring_view pattern, std::wstring_view norm_path) {
+    if (pattern.empty() || norm_path.empty()) return false;
+    size_t pi = 0, ni = 0;
+    while (pi < pattern.size() && pattern[pi] == L'\\') ++pi;
+    while (ni < norm_path.size() && norm_path[ni] == L'\\') ++ni;
+    if (ni >= norm_path.size()) return false;
+
+    while (ni < norm_path.size()) {
+        if (pi >= pattern.size()) return false;
+        size_t p_end = pattern.find(L'\\', pi);
+        if (p_end == std::wstring_view::npos) p_end = pattern.size();
+        size_t n_end = norm_path.find(L'\\', ni);
+        if (n_end == std::wstring_view::npos) n_end = norm_path.size();
+
+        std::wstring_view p_seg = pattern.substr(pi, p_end - pi);
+        std::wstring_view n_seg = norm_path.substr(ni, n_end - ni);
+        if (!wildcard_match(p_seg, n_seg)) return false;
+
+        pi = (p_end < pattern.size()) ? (p_end + 1) : pattern.size();
+        ni = (n_end < norm_path.size()) ? (n_end + 1) : norm_path.size();
+        while (pi < pattern.size() && pattern[pi] == L'\\') ++pi;
+        while (ni < norm_path.size() && norm_path[ni] == L'\\') ++ni;
+    }
+    return true;
 }
 
 // Exact registry key prefix match: "\registry\machine\foo" matches itself and "\registry\machine\foo\bar".

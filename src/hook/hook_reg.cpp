@@ -172,4 +172,79 @@ NTSTATUS NTAPI HookedNtEnumerateKey(
     return nt::kStatusNoMoreEntries;
 }
 
+NTSTATUS NTAPI HookedNtQueryValueKey(
+    HANDLE KeyHandle,
+    PUNICODE_STRING ValueName,
+    ULONG KeyValueInformationClass,
+    PVOID KeyValueInformation,
+    ULONG Length,
+    PULONG ResultLength) {
+    auto& st = state();
+    NTSTATUS status = st.orig_nt_query_value_key(
+        KeyHandle, ValueName, KeyValueInformationClass, KeyValueInformation, Length, ResultLength);
+
+    if (!st.active.load(std::memory_order_acquire) || ReentrancyGuard::active() ||
+        !st.filter.has_fake_machine_guid() || !ValueName || !ValueName->Buffer) {
+        return status;
+    }
+
+    std::wstring_view val_name(ValueName->Buffer, ValueName->Length / sizeof(wchar_t));
+    if (val_name.size() != 11 || to_lower_copy(val_name) != L"machineguid") {
+        return status;
+    }
+
+    if (!NT_SUCCESS(status) && status != nt::kStatusBufferOverflow && status != nt::kStatusInfoLengthMismatch) {
+        return status;
+    }
+
+    ReentrancyGuard guard;
+    std::wstring key_path = query_key_handle_path(KeyHandle);
+    if (key_path != L"\\registry\\machine\\software\\microsoft\\cryptography" &&
+        key_path != L"\\registry\\machine\\software\\wow6432node\\microsoft\\cryptography") {
+        return status;
+    }
+
+    const std::wstring& fake_guid = st.filter.fake_machine_guid();
+    const ULONG data_bytes = static_cast<ULONG>((fake_guid.size() + 1) * sizeof(wchar_t));
+
+    if (KeyValueInformationClass == nt::kKeyValuePartialInformation) {
+        const ULONG hdr_bytes = static_cast<ULONG>(offsetof(nt::KEY_VALUE_PARTIAL_INFORMATION_T, Data));
+        const ULONG needed = hdr_bytes + data_bytes;
+        if (ResultLength) *ResultLength = needed;
+        if (!KeyValueInformation || Length < needed) {
+            return nt::kStatusBufferOverflow;
+        }
+        auto* out = static_cast<nt::KEY_VALUE_PARTIAL_INFORMATION_T*>(KeyValueInformation);
+        out->TitleIndex = 0;
+        out->Type = REG_SZ;
+        out->DataLength = data_bytes;
+        std::memcpy(out->Data, fake_guid.c_str(), data_bytes);
+        st.audit.record("reg", L"spoof:MachineGuid");
+        return nt::kStatusSuccess;
+    }
+
+    if (KeyValueInformationClass == nt::kKeyValueFullInformation) {
+        const ULONG name_bytes = static_cast<ULONG>(val_name.size() * sizeof(wchar_t));
+        const ULONG hdr_bytes = static_cast<ULONG>(offsetof(nt::KEY_VALUE_FULL_INFORMATION_T, Name));
+        const ULONG data_off = (hdr_bytes + name_bytes + 3u) & ~3u;
+        const ULONG needed = data_off + data_bytes;
+        if (ResultLength) *ResultLength = needed;
+        if (!KeyValueInformation || Length < needed) {
+            return nt::kStatusBufferOverflow;
+        }
+        auto* out = static_cast<nt::KEY_VALUE_FULL_INFORMATION_T*>(KeyValueInformation);
+        out->TitleIndex = 0;
+        out->Type = REG_SZ;
+        out->DataOffset = data_off;
+        out->DataLength = data_bytes;
+        out->NameLength = name_bytes;
+        std::memcpy(out->Name, val_name.data(), name_bytes);
+        std::memcpy(static_cast<uint8_t*>(KeyValueInformation) + data_off, fake_guid.c_str(), data_bytes);
+        st.audit.record("reg", L"spoof:MachineGuid");
+        return nt::kStatusSuccess;
+    }
+
+    return status;
+}
+
 } // namespace bridle::hook
