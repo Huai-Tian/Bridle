@@ -6,6 +6,7 @@
 #include <winhttp.h>
 #include <detours.h>
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -105,9 +106,11 @@ struct NetHookState {
     FnGetEnvVarW orig_get_env_w{nullptr};
     FnGetEnvVarA orig_get_env_a{nullptr};
 
-    // Cached local gateway & DNS IPv4 addresses (host byte order) exempt from hide_lan
-    std::once_flag lan_allow_once;
+    // Cached local gateway & DNS addresses exempt from hide_lan (retried until iphlpapi is loaded)
+    std::mutex lan_allow_mu;
+    bool lan_exempt_loaded{false};
     std::unordered_set<uint32_t> lan_exempt_ipv4;
+    std::vector<std::array<uint8_t, 16>> lan_exempt_ipv6;
 };
 
 NetHookState& net_state() {
@@ -143,39 +146,65 @@ std::wstring format_ipv4_host(uint32_t host_ip) {
            std::to_wstring(host_ip & 0xFFu);
 }
 
+bool is_lan_exempt_ipv4(uint32_t host_ip) {
+    auto& ns = net_state();
+    std::lock_guard<std::mutex> lk(ns.lan_allow_mu);
+    return ns.lan_exempt_ipv4.count(host_ip) != 0;
+}
+
+bool is_lan_exempt_ipv6(const in6_addr& addr) {
+    auto& ns = net_state();
+    std::lock_guard<std::mutex> lk(ns.lan_allow_mu);
+    for (const auto& ex : ns.lan_exempt_ipv6) {
+        if (std::memcmp(ex.data(), addr.u.Byte, 16) == 0) return true;
+    }
+    return false;
+}
+
 void ensure_lan_exempt_ips_cached() {
     auto& ns = net_state();
-    std::call_once(ns.lan_allow_once, [&]() {
-        FnGetAdaptersAddresses fn = ns.orig_get_adapters_addresses;
-        if (!fn) {
-            HMODULE hIp = GetModuleHandleW(L"iphlpapi.dll");
-            if (hIp) fn = reinterpret_cast<FnGetAdaptersAddresses>(GetProcAddress(hIp, "GetAdaptersAddresses"));
+    std::lock_guard<std::mutex> lk(ns.lan_allow_mu);
+    if (ns.lan_exempt_loaded) return;
+
+    FnGetAdaptersAddresses fn = ns.orig_get_adapters_addresses;
+    if (!fn) {
+        HMODULE hIp = GetModuleHandleW(L"iphlpapi.dll");
+        if (hIp) fn = reinterpret_cast<FnGetAdaptersAddresses>(GetProcAddress(hIp, "GetAdaptersAddresses"));
+    }
+    if (!fn) return; // iphlpapi not loaded yet; retry on subsequent calls instead of freezing empty
+
+    ULONG sz = 32768;
+    std::vector<uint8_t> buf(sz);
+    ULONG flags = GAA_FLAG_INCLUDE_GATEWAYS | GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST;
+    ULONG rc = fn(AF_UNSPEC, flags, nullptr, reinterpret_cast<PIP_ADAPTER_ADDRESSES>(buf.data()), &sz);
+    if (rc == ERROR_BUFFER_OVERFLOW && sz <= 512 * 1024) {
+        buf.resize(sz);
+        rc = fn(AF_UNSPEC, flags, nullptr, reinterpret_cast<PIP_ADAPTER_ADDRESSES>(buf.data()), &sz);
+    }
+    if (rc != ERROR_SUCCESS) return;
+
+    auto record_sockaddr = [&](const sockaddr* sa) {
+        if (!sa) return;
+        if (sa->sa_family == AF_INET) {
+            auto* sin = reinterpret_cast<const sockaddr_in*>(sa);
+            ns.lan_exempt_ipv4.insert(swap32(sin->sin_addr.S_un.S_addr));
+        } else if (sa->sa_family == AF_INET6) {
+            auto* sin6 = reinterpret_cast<const sockaddr_in6*>(sa);
+            std::array<uint8_t, 16> bytes{};
+            std::memcpy(bytes.data(), sin6->sin6_addr.u.Byte, 16);
+            ns.lan_exempt_ipv6.push_back(bytes);
         }
-        if (!fn) return;
-        ULONG sz = 32768;
-        std::vector<uint8_t> buf(sz);
-        ULONG flags = GAA_FLAG_INCLUDE_GATEWAYS | GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST;
-        ULONG rc = fn(AF_INET, flags, nullptr, reinterpret_cast<PIP_ADAPTER_ADDRESSES>(buf.data()), &sz);
-        if (rc == ERROR_BUFFER_OVERFLOW && sz <= 512 * 1024) {
-            buf.resize(sz);
-            rc = fn(AF_INET, flags, nullptr, reinterpret_cast<PIP_ADAPTER_ADDRESSES>(buf.data()), &sz);
+    };
+
+    for (auto* a = reinterpret_cast<PIP_ADAPTER_ADDRESSES>(buf.data()); a; a = a->Next) {
+        for (auto* gw = a->FirstGatewayAddress; gw; gw = gw->Next) {
+            record_sockaddr(gw->Address.lpSockaddr);
         }
-        if (rc != ERROR_SUCCESS) return;
-        for (auto* a = reinterpret_cast<PIP_ADAPTER_ADDRESSES>(buf.data()); a; a = a->Next) {
-            for (auto* gw = a->FirstGatewayAddress; gw; gw = gw->Next) {
-                if (gw->Address.lpSockaddr && gw->Address.lpSockaddr->sa_family == AF_INET) {
-                    auto* sin = reinterpret_cast<const sockaddr_in*>(gw->Address.lpSockaddr);
-                    ns.lan_exempt_ipv4.insert(swap32(sin->sin_addr.S_un.S_addr));
-                }
-            }
-            for (auto* dns = a->FirstDnsServerAddress; dns; dns = dns->Next) {
-                if (dns->Address.lpSockaddr && dns->Address.lpSockaddr->sa_family == AF_INET) {
-                    auto* sin = reinterpret_cast<const sockaddr_in*>(dns->Address.lpSockaddr);
-                    ns.lan_exempt_ipv4.insert(swap32(sin->sin_addr.S_un.S_addr));
-                }
-            }
+        for (auto* dns = a->FirstDnsServerAddress; dns; dns = dns->Next) {
+            record_sockaddr(dns->Address.lpSockaddr);
         }
-    });
+    }
+    ns.lan_exempt_loaded = true;
 }
 
 bool is_ipv6_loopback(const in6_addr& addr) {
@@ -214,9 +243,9 @@ bool should_block_sockaddr(const struct sockaddr* name, int namelen, int& out_ws
             out_label = L"loopback:" + std::to_wstring(port);
             return true;
         }
-        if (st.filter.net_hide_lan() && is_ipv4_private_lan(host_ip)) {
+        if (st.filter.net_hide_lan() && is_ipv4_private_lan(host_ip) && port != 53) {
             ensure_lan_exempt_ips_cached();
-            if (net_state().lan_exempt_ipv4.count(host_ip) == 0) {
+            if (!is_lan_exempt_ipv4(host_ip)) {
                 out_wsa_err = WSAEHOSTUNREACH;
                 out_label = L"lan:" + format_ipv4_host(host_ip) + L":" + std::to_wstring(port);
                 return true;
@@ -235,9 +264,9 @@ bool should_block_sockaddr(const struct sockaddr* name, int namelen, int& out_ws
                 out_label = L"loopback:" + std::to_wstring(port);
                 return true;
             }
-            if (st.filter.net_hide_lan() && is_ipv4_private_lan(mapped_v4)) {
+            if (st.filter.net_hide_lan() && is_ipv4_private_lan(mapped_v4) && port != 53) {
                 ensure_lan_exempt_ips_cached();
-                if (net_state().lan_exempt_ipv4.count(mapped_v4) == 0) {
+                if (!is_lan_exempt_ipv4(mapped_v4)) {
                     out_wsa_err = WSAEHOSTUNREACH;
                     out_label = L"lan:" + format_ipv4_host(mapped_v4) + L":" + std::to_wstring(port);
                     return true;
@@ -250,10 +279,13 @@ bool should_block_sockaddr(const struct sockaddr* name, int namelen, int& out_ws
             out_label = L"loopback6:" + std::to_wstring(port);
             return true;
         }
-        if (st.filter.net_hide_lan() && is_ipv6_private_lan(sin6->sin6_addr)) {
-            out_wsa_err = WSAEHOSTUNREACH;
-            out_label = L"lan6:" + std::to_wstring(port);
-            return true;
+        if (st.filter.net_hide_lan() && is_ipv6_private_lan(sin6->sin6_addr) && port != 53) {
+            ensure_lan_exempt_ips_cached();
+            if (!is_lan_exempt_ipv6(sin6->sin6_addr)) {
+                out_wsa_err = WSAEHOSTUNREACH;
+                out_label = L"lan6:" + std::to_wstring(port);
+                return true;
+            }
         }
     }
     return false;
@@ -286,11 +318,37 @@ ULONG WINAPI HookedGetAdaptersAddresses(
     }
 
     ReentrancyGuard guard;
+    // Never leave the process with zero non-loopback adapters (e.g. inside VMware/VBox/Hyper-V VMs
+    // where the sole internet NIC matches hide_adapters): keep the primary active NIC so apps don't
+    // falsely conclude the machine is offline.
+    IP_ADAPTER_ADDRESSES* preserve_node = nullptr;
+    {
+        bool has_non_loopback = false;
+        bool has_unhidden_non_loopback = false;
+        IP_ADAPTER_ADDRESSES* first_non_loopback = nullptr;
+        IP_ADAPTER_ADDRESSES* first_up_non_loopback = nullptr;
+        for (auto* a = AdapterAddresses; a; a = a->Next) {
+            if (a->IfType == IF_TYPE_SOFTWARE_LOOPBACK) continue;
+            has_non_loopback = true;
+            if (!first_non_loopback) first_non_loopback = a;
+            if (!first_up_non_loopback && a->OperStatus == IfOperStatusUp) first_up_non_loopback = a;
+            if (!adapter_matches_hide(a)) has_unhidden_non_loopback = true;
+        }
+        if (has_non_loopback && !has_unhidden_non_loopback) {
+            preserve_node = first_up_non_loopback ? first_up_non_loopback : first_non_loopback;
+        }
+    }
+
+    auto should_unlink = [&](const IP_ADAPTER_ADDRESSES* a) {
+        return a != preserve_node && adapter_matches_hide(a);
+    };
+
     // Unlink hidden adapters (if head itself matches and has a next node, shift next into head)
-    while (AdapterAddresses && adapter_matches_hide(AdapterAddresses)) {
+    while (AdapterAddresses && should_unlink(AdapterAddresses)) {
         std::wstring label = AdapterAddresses->FriendlyName ? to_lower_copy(AdapterAddresses->FriendlyName) : L"adapter";
         st.audit.record("net", L"adapter:" + label);
-        if (!AdapterAddresses->Next) break; // Always keep at least one node so caller buffer stays valid
+        if (!AdapterAddresses->Next) break;
+        if (preserve_node == AdapterAddresses->Next) preserve_node = AdapterAddresses;
         IP_ADAPTER_ADDRESSES next_copy = *(AdapterAddresses->Next);
         *AdapterAddresses = next_copy;
     }
@@ -298,7 +356,7 @@ ULONG WINAPI HookedGetAdaptersAddresses(
     IP_ADAPTER_ADDRESSES* prev = AdapterAddresses;
     IP_ADAPTER_ADDRESSES* cur = AdapterAddresses ? AdapterAddresses->Next : nullptr;
     while (cur) {
-        if (adapter_matches_hide(cur)) {
+        if (should_unlink(cur)) {
             std::wstring label = cur->FriendlyName ? to_lower_copy(cur->FriendlyName) : L"adapter";
             st.audit.record("net", L"adapter:" + label);
             prev->Next = cur->Next;
@@ -335,16 +393,32 @@ ULONG WINAPI HookedGetAdaptersInfo(PIP_ADAPTER_INFO AdapterInfo, PULONG SizePoin
                st.filter.is_adapter_hidden(to_lower_copy(utf8_to_wide(a->AdapterName)));
     };
 
-    while (AdapterInfo && matches_info(AdapterInfo)) {
+    IP_ADAPTER_INFO* preserve_node = nullptr;
+    {
+        bool has_unhidden = false;
+        for (auto* a = AdapterInfo; a; a = a->Next) {
+            if (!matches_info(a)) {
+                has_unhidden = true;
+                break;
+            }
+        }
+        if (!has_unhidden) preserve_node = AdapterInfo;
+    }
+    auto should_unlink = [&](const IP_ADAPTER_INFO* a) {
+        return a != preserve_node && matches_info(a);
+    };
+
+    while (AdapterInfo && should_unlink(AdapterInfo)) {
         st.audit.record("net", L"adapter:" + to_lower_copy(utf8_to_wide(AdapterInfo->Description)));
         if (!AdapterInfo->Next) break;
+        if (preserve_node == AdapterInfo->Next) preserve_node = AdapterInfo;
         IP_ADAPTER_INFO next_copy = *(AdapterInfo->Next);
         *AdapterInfo = next_copy;
     }
     IP_ADAPTER_INFO* prev = AdapterInfo;
     IP_ADAPTER_INFO* cur = AdapterInfo ? AdapterInfo->Next : nullptr;
     while (cur) {
-        if (matches_info(cur)) {
+        if (should_unlink(cur)) {
             st.audit.record("net", L"adapter:" + to_lower_copy(utf8_to_wide(cur->Description)));
             prev->Next = cur->Next;
             cur = cur->Next;
@@ -515,7 +589,7 @@ DWORD WINAPI HookedIcmpSendEcho(
         uint32_t host_ip = swap32(DestinationAddress);
         if (is_ipv4_private_lan(host_ip)) {
             ensure_lan_exempt_ips_cached();
-            if (net_state().lan_exempt_ipv4.count(host_ip) == 0) {
+            if (!is_lan_exempt_ipv4(host_ip)) {
                 st.audit.record("net", L"icmp:" + format_ipv4_host(host_ip));
                 SetLastError(IP_DEST_HOST_UNREACHABLE);
                 return 0;
@@ -536,7 +610,7 @@ DWORD WINAPI HookedIcmpSendEcho2(
         uint32_t host_ip = swap32(DestinationAddress);
         if (is_ipv4_private_lan(host_ip)) {
             ensure_lan_exempt_ips_cached();
-            if (net_state().lan_exempt_ipv4.count(host_ip) == 0) {
+            if (!is_lan_exempt_ipv4(host_ip)) {
                 st.audit.record("net", L"icmp:" + format_ipv4_host(host_ip));
                 SetLastError(IP_DEST_HOST_UNREACHABLE);
                 return 0;

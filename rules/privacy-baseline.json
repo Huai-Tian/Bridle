@@ -16,7 +16,9 @@
         "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data",
         "re:.*\\.(kdbx|pem|p12|pfx)$"
       ],
-      "allow": []
+      "allow": [
+        "re:.*\\\\(ca-?cert|ca-bundle|roots|certifi)[^\\\\]*\\.pem$"
+      ]
     },
     "process": {
       "hide": [
