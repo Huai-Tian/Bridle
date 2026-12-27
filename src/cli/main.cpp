@@ -419,6 +419,9 @@ int bridle_entry(int argc, wchar_t* argv[]) {
                 ro["reg_hide"] = str_vec_to_json(cr.doc.reg_hide);
                 ro["reg_allow"] = str_vec_to_json(cr.doc.reg_allow);
                 ro["reg_fake_machine_guid"] = cr.doc.reg_fake_machine_guid;
+                ro["reg_fake_product_id"] = cr.doc.reg_fake_product_id;
+                ro["fp_volume_serial"] = cr.doc.fp_fake_volume_serial;
+                ro["fp_computer_name"] = cr.doc.fp_fake_computer_name;
                 ro["net_hide_adapters"] = str_vec_to_json(cr.doc.net_hide_adapters);
                 bridle::json::Array ports_arr;
                 for (uint32_t p : cr.doc.net_hide_ports) ports_arr.emplace_back(static_cast<int64_t>(p));

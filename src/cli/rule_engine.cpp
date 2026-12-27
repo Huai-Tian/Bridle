@@ -112,6 +112,16 @@ bool parse_rule_json_file(const std::wstring& path, RuleDocument& doc, std::stri
                 if (const auto* v = r_obj->get("fake_machine_guid"); v && v->is_string()) {
                     doc.reg_fake_machine_guid = v->as_string();
                 }
+                if (const auto* v = r_obj->get("fake_product_id"); v && v->is_string()) {
+                    doc.reg_fake_product_id = v->as_string();
+                }
+            }
+            if (const auto* fp_obj = res->get("fingerprint"); fp_obj && fp_obj->is_object()) {
+                if (const auto* v = fp_obj->get("machine_guid"); v && v->is_string()) doc.reg_fake_machine_guid = v->as_string();
+                if (const auto* v = fp_obj->get("product_id"); v && v->is_string()) doc.reg_fake_product_id = v->as_string();
+                if (const auto* v = fp_obj->get("volume_serial"); v && v->is_string()) doc.fp_fake_volume_serial = v->as_string();
+                if (const auto* v = fp_obj->get("computer_name"); v && v->is_string()) doc.fp_fake_computer_name = v->as_string();
+                if (const auto* v = fp_obj->get("mac"); v && v->is_string()) doc.net_fake_mac = v->as_string();
             }
             if (const auto* n_obj = res->get("network"); n_obj && n_obj->is_object()) {
                 read_string_array(n_obj, "hide_adapters", doc.net_hide_adapters);
@@ -300,6 +310,30 @@ bool append_doc_restrictions(const RuleDocument& doc, PolicyData& dst, std::stri
     if (!doc.reg_fake_machine_guid.empty()) {
         dst.reg_fake_machine_guid = utf8_to_wide(doc.reg_fake_machine_guid);
     }
+    if (!doc.reg_fake_product_id.empty()) {
+        dst.reg_fake_product_id = utf8_to_wide(doc.reg_fake_product_id);
+    }
+    if (!doc.fp_fake_volume_serial.empty()) {
+        std::string hex;
+        for (char c : doc.fp_fake_volume_serial) {
+            if (c == '-' || c == ':' || c == ' ') continue;
+            if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+                hex.push_back(c);
+            } else {
+                err_out = "Invalid volume_serial '" + doc.fp_fake_volume_serial + "' (expected 8 hex digits like A4F2-1C9E)";
+                return false;
+            }
+        }
+        if (hex.size() != 8) {
+            err_out = "Invalid volume_serial '" + doc.fp_fake_volume_serial + "' (expected 8 hex digits)";
+            return false;
+        }
+        dst.fp_has_volume_serial = 1;
+        dst.fp_volume_serial = static_cast<uint32_t>(std::stoul(hex, nullptr, 16));
+    }
+    if (!doc.fp_fake_computer_name.empty()) {
+        dst.fp_computer_name = utf8_to_wide(doc.fp_fake_computer_name);
+    }
     if (!doc.net_fake_mac.empty()) {
         // Validate 6 hex octets (e.g. 02:A1:3F:8C:44:19 or 02-A1-3F-8C-44-19)
         std::string hex;
@@ -368,6 +402,12 @@ void merge_policy_restrictions(PolicyData& dst, const PolicyData& src) {
     append_unique_vec(dst.reg_allow_globs, src.reg_allow_globs);
     append_unique_vec(dst.reg_allow_regexes, src.reg_allow_regexes);
     if (!src.reg_fake_machine_guid.empty()) dst.reg_fake_machine_guid = src.reg_fake_machine_guid;
+    if (!src.reg_fake_product_id.empty()) dst.reg_fake_product_id = src.reg_fake_product_id;
+    if (src.fp_has_volume_serial != 0) {
+        dst.fp_has_volume_serial = 1;
+        dst.fp_volume_serial = src.fp_volume_serial;
+    }
+    if (!src.fp_computer_name.empty()) dst.fp_computer_name = src.fp_computer_name;
     dst.net_flags |= src.net_flags;
     if (!src.net_fake_mac.empty()) dst.net_fake_mac = src.net_fake_mac;
     append_unique_vec(dst.net_hide_adapter_globs, src.net_hide_adapter_globs);

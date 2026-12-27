@@ -105,6 +105,7 @@ void install_hooks() {
         }
         st.active.store(true, std::memory_order_release);
         install_net_hooks();
+        install_fp_hooks();
     }
 }
 

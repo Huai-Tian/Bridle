@@ -70,6 +70,8 @@ using FnWSAConnect = int(WSAAPI*)(SOCKET, const struct sockaddr*, int, LPWSABUF,
 using FnWSAIoctl = int(WSAAPI*)(SOCKET, DWORD, LPVOID, DWORD, LPVOID, DWORD, LPDWORD, LPWSAOVERLAPPED,
                                 LPWSAOVERLAPPED_COMPLETION_ROUTINE);
 using FnWSASetLastError = void(WSAAPI*)(int);
+using FnGetHostNameA = int(WSAAPI*)(char*, int);
+using FnGetHostNameW = int(WSAAPI*)(PWSTR, int);
 
 using FnWinHttpGetIEProxy = BOOL(WINAPI*)(WINHTTP_CURRENT_USER_IE_PROXY_CONFIG*);
 using FnWinHttpGetDefaultProxy = BOOL(WINAPI*)(WINHTTP_PROXY_INFO*);
@@ -98,6 +100,8 @@ struct NetHookState {
     FnWSAConnect orig_wsa_connect{nullptr};
     FnWSAIoctl orig_wsa_ioctl{nullptr};
     FnWSASetLastError fn_wsa_set_last_error{nullptr};
+    FnGetHostNameA orig_gethostname_a{nullptr};
+    FnGetHostNameW orig_gethostname_w{nullptr};
     LPFN_CONNECTEX orig_connect_ex{nullptr};
 
     FnWinHttpGetIEProxy orig_winhttp_ie_proxy{nullptr};
@@ -733,11 +737,53 @@ bool is_proxy_env_name(std::wstring_view name) {
     return low == L"http_proxy" || low == L"https_proxy" || low == L"all_proxy" || low == L"no_proxy";
 }
 
+int WSAAPI HookedGetHostNameA(char* name, int namelen) {
+    auto& st = state();
+    if (st.active.load(std::memory_order_acquire) && !ReentrancyGuard::active() &&
+        st.filter.has_fake_computer_name()) {
+        ReentrancyGuard guard;
+        std::string fake = wide_to_utf8(st.filter.fake_computer_name());
+        if (!name || namelen <= static_cast<int>(fake.size())) {
+            if (net_state().fn_wsa_set_last_error) net_state().fn_wsa_set_last_error(WSAEFAULT);
+            return SOCKET_ERROR;
+        }
+        std::memcpy(name, fake.c_str(), fake.size() + 1);
+        st.audit.record("fp", L"spoof:ComputerName");
+        return 0;
+    }
+    return net_state().orig_gethostname_a(name, namelen);
+}
+
+int WSAAPI HookedGetHostNameW(PWSTR name, int namelen) {
+    auto& st = state();
+    if (st.active.load(std::memory_order_acquire) && !ReentrancyGuard::active() &&
+        st.filter.has_fake_computer_name()) {
+        ReentrancyGuard guard;
+        const auto& fake = st.filter.fake_computer_name();
+        if (!name || namelen <= static_cast<int>(fake.size())) {
+            if (net_state().fn_wsa_set_last_error) net_state().fn_wsa_set_last_error(WSAEFAULT);
+            return SOCKET_ERROR;
+        }
+        std::memcpy(name, fake.c_str(), (fake.size() + 1) * sizeof(wchar_t));
+        st.audit.record("fp", L"spoof:ComputerName");
+        return 0;
+    }
+    return net_state().orig_gethostname_w(name, namelen);
+}
+
 DWORD WINAPI HookedGetEnvVarW(LPCWSTR lpName, LPWSTR lpBuffer, DWORD nSize) {
     auto& st = state();
-    if (lpName && st.active.load(std::memory_order_acquire) &&
-        !ReentrancyGuard::active() && st.filter.net_hide_proxy()) {
-        if (is_proxy_env_name(lpName)) {
+    if (lpName && st.active.load(std::memory_order_acquire) && !ReentrancyGuard::active()) {
+        if (st.filter.has_fake_computer_name() && to_lower_copy(lpName) == L"computername") {
+            ReentrancyGuard guard;
+            const auto& fake = st.filter.fake_computer_name();
+            DWORD needed = static_cast<DWORD>(fake.size() + 1);
+            st.audit.record("fp", L"spoof:ComputerName");
+            if (!lpBuffer || nSize < needed) return needed;
+            std::memcpy(lpBuffer, fake.c_str(), static_cast<size_t>(needed) * sizeof(wchar_t));
+            return static_cast<DWORD>(fake.size());
+        }
+        if (st.filter.net_hide_proxy() && is_proxy_env_name(lpName)) {
             ReentrancyGuard guard;
             st.audit.record("net", L"env:" + to_lower_copy(lpName));
             SetLastError(ERROR_ENVVAR_NOT_FOUND);
@@ -749,12 +795,21 @@ DWORD WINAPI HookedGetEnvVarW(LPCWSTR lpName, LPWSTR lpBuffer, DWORD nSize) {
 
 DWORD WINAPI HookedGetEnvVarA(LPCSTR lpName, LPSTR lpBuffer, DWORD nSize) {
     auto& st = state();
-    if (lpName && st.active.load(std::memory_order_acquire) &&
-        !ReentrancyGuard::active() && st.filter.net_hide_proxy()) {
+    if (lpName && st.active.load(std::memory_order_acquire) && !ReentrancyGuard::active()) {
         std::wstring w = utf8_to_wide(lpName);
-        if (is_proxy_env_name(w)) {
+        std::wstring low = to_lower_copy(w);
+        if (st.filter.has_fake_computer_name() && low == L"computername") {
             ReentrancyGuard guard;
-            st.audit.record("net", L"env:" + to_lower_copy(w));
+            std::string fake = wide_to_utf8(st.filter.fake_computer_name());
+            DWORD needed = static_cast<DWORD>(fake.size() + 1);
+            st.audit.record("fp", L"spoof:ComputerName");
+            if (!lpBuffer || nSize < needed) return needed;
+            std::memcpy(lpBuffer, fake.c_str(), needed);
+            return static_cast<DWORD>(fake.size());
+        }
+        if (st.filter.net_hide_proxy() && is_proxy_env_name(w)) {
+            ReentrancyGuard guard;
+            st.audit.record("net", L"env:" + low);
             SetLastError(ERROR_ENVVAR_NOT_FOUND);
             return 0;
         }
@@ -807,18 +862,28 @@ void try_hook_ws2(HMODULE hMod) {
     auto& st = state();
     auto& ns = net_state();
     if (!hMod || ns.ws2_hooked) return;
-    if (!st.filter.has_port_rules() && !st.filter.net_hide_lan()) return;
+    const bool need_connect = st.filter.has_port_rules() || st.filter.net_hide_lan();
+    const bool need_host = st.filter.has_fake_computer_name();
+    if (!need_connect && !need_host) return;
 
-    ns.orig_connect = reinterpret_cast<FnConnect>(GetProcAddress(hMod, "connect"));
-    ns.orig_wsa_connect = reinterpret_cast<FnWSAConnect>(GetProcAddress(hMod, "WSAConnect"));
-    ns.orig_wsa_ioctl = reinterpret_cast<FnWSAIoctl>(GetProcAddress(hMod, "WSAIoctl"));
     ns.fn_wsa_set_last_error = reinterpret_cast<FnWSASetLastError>(GetProcAddress(hMod, "WSASetLastError"));
+    if (need_connect) {
+        ns.orig_connect = reinterpret_cast<FnConnect>(GetProcAddress(hMod, "connect"));
+        ns.orig_wsa_connect = reinterpret_cast<FnWSAConnect>(GetProcAddress(hMod, "WSAConnect"));
+        ns.orig_wsa_ioctl = reinterpret_cast<FnWSAIoctl>(GetProcAddress(hMod, "WSAIoctl"));
+    }
+    if (need_host) {
+        ns.orig_gethostname_a = reinterpret_cast<FnGetHostNameA>(GetProcAddress(hMod, "gethostname"));
+        ns.orig_gethostname_w = reinterpret_cast<FnGetHostNameW>(GetProcAddress(hMod, "GetHostNameW"));
+    }
 
     DetourTransactionBegin();
     DetourUpdateThread(GetCurrentThread());
     if (ns.orig_connect) DetourAttach(reinterpret_cast<PVOID*>(&ns.orig_connect), HookedConnect);
     if (ns.orig_wsa_connect) DetourAttach(reinterpret_cast<PVOID*>(&ns.orig_wsa_connect), HookedWSAConnect);
     if (ns.orig_wsa_ioctl) DetourAttach(reinterpret_cast<PVOID*>(&ns.orig_wsa_ioctl), HookedWSAIoctl);
+    if (ns.orig_gethostname_a) DetourAttach(reinterpret_cast<PVOID*>(&ns.orig_gethostname_a), HookedGetHostNameA);
+    if (ns.orig_gethostname_w) DetourAttach(reinterpret_cast<PVOID*>(&ns.orig_gethostname_w), HookedGetHostNameW);
     if (DetourTransactionCommit() == NO_ERROR) {
         ns.ws2_hooked = true;
     }
@@ -871,13 +936,13 @@ VOID CALLBACK on_ldr_dll_notification(
 
 void install_net_hooks() {
     auto& st = state();
-    if (!st.filter.has_net_rules()) return;
+    if (!st.filter.has_net_rules() && !st.filter.has_fake_computer_name()) return;
 
     auto& ns = net_state();
     std::lock_guard<std::mutex> lk(ns.mu);
 
-    // 1. Hook proxy environment variables on kernelbase.dll (already loaded at OEP)
-    if (st.filter.net_hide_proxy() && !ns.env_hooked) {
+    // 1. Hook proxy / computername environment variables on kernelbase.dll (already loaded at OEP)
+    if ((st.filter.net_hide_proxy() || st.filter.has_fake_computer_name()) && !ns.env_hooked) {
         HMODULE hKb = GetModuleHandleW(L"kernelbase.dll");
         if (!hKb) hKb = GetModuleHandleW(L"kernel32.dll");
         if (hKb) {

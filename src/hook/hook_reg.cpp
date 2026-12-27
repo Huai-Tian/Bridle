@@ -1,6 +1,7 @@
 #include "hook/hook_state.hpp"
 #include "hook/guard.hpp"
 
+#include <detours.h>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -184,12 +185,25 @@ NTSTATUS NTAPI HookedNtQueryValueKey(
         KeyHandle, ValueName, KeyValueInformationClass, KeyValueInformation, Length, ResultLength);
 
     if (!st.active.load(std::memory_order_acquire) || ReentrancyGuard::active() ||
-        !st.filter.has_fake_machine_guid() || !ValueName || !ValueName->Buffer) {
+        (!st.filter.has_fake_machine_guid() && !st.filter.has_fake_product_id() && !st.filter.has_fake_computer_name()) ||
+        !ValueName || !ValueName->Buffer) {
         return status;
     }
 
     std::wstring_view val_name(ValueName->Buffer, ValueName->Length / sizeof(wchar_t));
-    if (val_name.size() != 11 || to_lower_copy(val_name) != L"machineguid") {
+    const bool maybe_guid = (val_name.size() == 11 && st.filter.has_fake_machine_guid());
+    const bool maybe_prod = (val_name.size() == 9 && st.filter.has_fake_product_id());
+    const bool maybe_comp = ((val_name.size() == 12 || val_name.size() == 8 || val_name.size() == 11) &&
+                             st.filter.has_fake_computer_name());
+    if (!maybe_guid && !maybe_prod && !maybe_comp) {
+        return status;
+    }
+
+    std::wstring low_name = to_lower_copy(val_name);
+    const bool is_guid = (maybe_guid && low_name == L"machineguid");
+    const bool is_prod = (maybe_prod && low_name == L"productid");
+    const bool is_comp_val = (maybe_comp && (low_name == L"computername" || low_name == L"hostname" || low_name == L"nv hostname"));
+    if (!is_guid && !is_prod && !is_comp_val) {
         return status;
     }
 
@@ -199,13 +213,29 @@ NTSTATUS NTAPI HookedNtQueryValueKey(
 
     ReentrancyGuard guard;
     std::wstring key_path = query_key_handle_path(KeyHandle);
-    if (key_path != L"\\registry\\machine\\software\\microsoft\\cryptography" &&
-        key_path != L"\\registry\\machine\\software\\wow6432node\\microsoft\\cryptography") {
+    const std::wstring* fake_val = nullptr;
+    const wchar_t* audit_tag = nullptr;
+    if (is_guid &&
+        (key_path == L"\\registry\\machine\\software\\microsoft\\cryptography" ||
+         key_path == L"\\registry\\machine\\software\\wow6432node\\microsoft\\cryptography")) {
+        fake_val = &st.filter.fake_machine_guid();
+        audit_tag = L"spoof:MachineGuid";
+    } else if (is_prod &&
+               (key_path == L"\\registry\\machine\\software\\microsoft\\windows nt\\currentversion" ||
+                key_path == L"\\registry\\machine\\software\\wow6432node\\microsoft\\windows nt\\currentversion")) {
+        fake_val = &st.filter.fake_product_id();
+        audit_tag = L"spoof:ProductId";
+    } else if (is_comp_val &&
+               (key_path.find(L"\\control\\computername\\") != std::wstring::npos ||
+                key_path.find(L"\\services\\tcpip\\parameters") != std::wstring::npos)) {
+        fake_val = &st.filter.fake_computer_name();
+        audit_tag = L"spoof:ComputerName";
+    }
+    if (!fake_val) {
         return status;
     }
 
-    const std::wstring& fake_guid = st.filter.fake_machine_guid();
-    const ULONG data_bytes = static_cast<ULONG>((fake_guid.size() + 1) * sizeof(wchar_t));
+    const ULONG data_bytes = static_cast<ULONG>((fake_val->size() + 1) * sizeof(wchar_t));
 
     if (KeyValueInformationClass == nt::kKeyValuePartialInformation) {
         const ULONG hdr_bytes = static_cast<ULONG>(offsetof(nt::KEY_VALUE_PARTIAL_INFORMATION_T, Data));
@@ -218,8 +248,8 @@ NTSTATUS NTAPI HookedNtQueryValueKey(
         out->TitleIndex = 0;
         out->Type = REG_SZ;
         out->DataLength = data_bytes;
-        std::memcpy(out->Data, fake_guid.c_str(), data_bytes);
-        st.audit.record("reg", L"spoof:MachineGuid");
+        std::memcpy(out->Data, fake_val->c_str(), data_bytes);
+        st.audit.record("reg", audit_tag);
         return nt::kStatusSuccess;
     }
 
@@ -239,12 +269,186 @@ NTSTATUS NTAPI HookedNtQueryValueKey(
         out->DataLength = data_bytes;
         out->NameLength = name_bytes;
         std::memcpy(out->Name, val_name.data(), name_bytes);
-        std::memcpy(static_cast<uint8_t*>(KeyValueInformation) + data_off, fake_guid.c_str(), data_bytes);
-        st.audit.record("reg", L"spoof:MachineGuid");
+        std::memcpy(static_cast<uint8_t*>(KeyValueInformation) + data_off, fake_val->c_str(), data_bytes);
+        st.audit.record("reg", audit_tag);
         return nt::kStatusSuccess;
     }
 
     return status;
+}
+
+namespace {
+
+using FnGetVolumeInformationW = BOOL(WINAPI*)(LPCWSTR, LPWSTR, DWORD, LPDWORD, LPDWORD, LPDWORD, LPWSTR, DWORD);
+using FnGetVolumeInformationA = BOOL(WINAPI*)(LPCSTR, LPSTR, DWORD, LPDWORD, LPDWORD, LPDWORD, LPSTR, DWORD);
+using FnGetComputerNameW = BOOL(WINAPI*)(LPWSTR, LPDWORD);
+using FnGetComputerNameA = BOOL(WINAPI*)(LPSTR, LPDWORD);
+using FnGetComputerNameExW = BOOL(WINAPI*)(COMPUTER_NAME_FORMAT, LPWSTR, LPDWORD);
+using FnGetComputerNameExA = BOOL(WINAPI*)(COMPUTER_NAME_FORMAT, LPSTR, LPDWORD);
+
+struct FpHookState {
+    FnGetVolumeInformationW orig_get_vol_w{nullptr};
+    FnGetVolumeInformationA orig_get_vol_a{nullptr};
+    FnGetComputerNameW orig_get_comp_w{nullptr};
+    FnGetComputerNameA orig_get_comp_a{nullptr};
+    FnGetComputerNameExW orig_get_comp_ex_w{nullptr};
+    FnGetComputerNameExA orig_get_comp_ex_a{nullptr};
+};
+
+FpHookState& fp_state() {
+    static FpHookState s;
+    return s;
+}
+
+bool should_spoof_comp_format(COMPUTER_NAME_FORMAT fmt) {
+    return fmt != ComputerNameDnsDomain && fmt != ComputerNamePhysicalDnsDomain;
+}
+
+BOOL WINAPI HookedGetVolumeInformationW(
+    LPCWSTR lpRootPathName, LPWSTR lpVolumeNameBuffer, DWORD nVolumeNameSize,
+    LPDWORD lpVolumeSerialNumber, LPDWORD lpMaximumComponentLength,
+    LPDWORD lpFileSystemFlags, LPWSTR lpFileSystemNameBuffer, DWORD nFileSystemNameSize) {
+    BOOL ok = fp_state().orig_get_vol_w(
+        lpRootPathName, lpVolumeNameBuffer, nVolumeNameSize, lpVolumeSerialNumber,
+        lpMaximumComponentLength, lpFileSystemFlags, lpFileSystemNameBuffer, nFileSystemNameSize);
+    auto& st = state();
+    if (ok && lpVolumeSerialNumber && st.active.load(std::memory_order_acquire) &&
+        !ReentrancyGuard::active() && st.filter.has_fake_volume_serial()) {
+        ReentrancyGuard guard;
+        *lpVolumeSerialNumber = st.filter.fake_volume_serial();
+        st.audit.record("fp", L"spoof:VolumeSerial");
+    }
+    return ok;
+}
+
+BOOL WINAPI HookedGetVolumeInformationA(
+    LPCSTR lpRootPathName, LPSTR lpVolumeNameBuffer, DWORD nVolumeNameSize,
+    LPDWORD lpVolumeSerialNumber, LPDWORD lpMaximumComponentLength,
+    LPDWORD lpFileSystemFlags, LPSTR lpFileSystemNameBuffer, DWORD nFileSystemNameSize) {
+    BOOL ok = fp_state().orig_get_vol_a(
+        lpRootPathName, lpVolumeNameBuffer, nVolumeNameSize, lpVolumeSerialNumber,
+        lpMaximumComponentLength, lpFileSystemFlags, lpFileSystemNameBuffer, nFileSystemNameSize);
+    auto& st = state();
+    if (ok && lpVolumeSerialNumber && st.active.load(std::memory_order_acquire) &&
+        !ReentrancyGuard::active() && st.filter.has_fake_volume_serial()) {
+        ReentrancyGuard guard;
+        *lpVolumeSerialNumber = st.filter.fake_volume_serial();
+        st.audit.record("fp", L"spoof:VolumeSerial");
+    }
+    return ok;
+}
+
+BOOL write_fake_comp_w(LPWSTR lpBuffer, LPDWORD nSize, DWORD overflow_err) {
+    if (!nSize) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    const auto& fake = state().filter.fake_computer_name();
+    DWORD needed = static_cast<DWORD>(fake.size() + 1);
+    if (!lpBuffer || *nSize < needed) {
+        *nSize = needed;
+        SetLastError(overflow_err);
+        return FALSE;
+    }
+    std::memcpy(lpBuffer, fake.c_str(), static_cast<size_t>(needed) * sizeof(wchar_t));
+    *nSize = static_cast<DWORD>(fake.size());
+    state().audit.record("fp", L"spoof:ComputerName");
+    return TRUE;
+}
+
+BOOL write_fake_comp_a(LPSTR lpBuffer, LPDWORD nSize, DWORD overflow_err) {
+    if (!nSize) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    std::string fake = wide_to_utf8(state().filter.fake_computer_name());
+    DWORD needed = static_cast<DWORD>(fake.size() + 1);
+    if (!lpBuffer || *nSize < needed) {
+        *nSize = needed;
+        SetLastError(overflow_err);
+        return FALSE;
+    }
+    std::memcpy(lpBuffer, fake.c_str(), needed);
+    *nSize = static_cast<DWORD>(fake.size());
+    state().audit.record("fp", L"spoof:ComputerName");
+    return TRUE;
+}
+
+BOOL WINAPI HookedGetComputerNameW(LPWSTR lpBuffer, LPDWORD nSize) {
+    auto& st = state();
+    if (st.active.load(std::memory_order_acquire) && !ReentrancyGuard::active() &&
+        st.filter.has_fake_computer_name()) {
+        ReentrancyGuard guard;
+        return write_fake_comp_w(lpBuffer, nSize, ERROR_BUFFER_OVERFLOW);
+    }
+    return fp_state().orig_get_comp_w(lpBuffer, nSize);
+}
+
+BOOL WINAPI HookedGetComputerNameA(LPSTR lpBuffer, LPDWORD nSize) {
+    auto& st = state();
+    if (st.active.load(std::memory_order_acquire) && !ReentrancyGuard::active() &&
+        st.filter.has_fake_computer_name()) {
+        ReentrancyGuard guard;
+        return write_fake_comp_a(lpBuffer, nSize, ERROR_BUFFER_OVERFLOW);
+    }
+    return fp_state().orig_get_comp_a(lpBuffer, nSize);
+}
+
+BOOL WINAPI HookedGetComputerNameExW(COMPUTER_NAME_FORMAT NameType, LPWSTR lpBuffer, LPDWORD nSize) {
+    auto& st = state();
+    if (st.active.load(std::memory_order_acquire) && !ReentrancyGuard::active() &&
+        st.filter.has_fake_computer_name() && should_spoof_comp_format(NameType)) {
+        ReentrancyGuard guard;
+        return write_fake_comp_w(lpBuffer, nSize, ERROR_MORE_DATA);
+    }
+    return fp_state().orig_get_comp_ex_w(NameType, lpBuffer, nSize);
+}
+
+BOOL WINAPI HookedGetComputerNameExA(COMPUTER_NAME_FORMAT NameType, LPSTR lpBuffer, LPDWORD nSize) {
+    auto& st = state();
+    if (st.active.load(std::memory_order_acquire) && !ReentrancyGuard::active() &&
+        st.filter.has_fake_computer_name() && should_spoof_comp_format(NameType)) {
+        ReentrancyGuard guard;
+        return write_fake_comp_a(lpBuffer, nSize, ERROR_MORE_DATA);
+    }
+    return fp_state().orig_get_comp_ex_a(NameType, lpBuffer, nSize);
+}
+
+} // namespace
+
+void install_fp_hooks() {
+    auto& st = state();
+    if (!st.filter.has_fake_volume_serial() && !st.filter.has_fake_computer_name()) return;
+
+    auto& fs = fp_state();
+    HMODULE hKb = GetModuleHandleW(L"kernelbase.dll");
+    HMODULE hK32 = GetModuleHandleW(L"kernel32.dll");
+    auto resolve = [&](const char* name) -> FARPROC {
+        FARPROC p = hKb ? GetProcAddress(hKb, name) : nullptr;
+        if (!p && hK32) p = GetProcAddress(hK32, name);
+        return p;
+    };
+
+    if (st.filter.has_fake_volume_serial()) {
+        fs.orig_get_vol_w = reinterpret_cast<FnGetVolumeInformationW>(resolve("GetVolumeInformationW"));
+        fs.orig_get_vol_a = reinterpret_cast<FnGetVolumeInformationA>(resolve("GetVolumeInformationA"));
+    }
+    if (st.filter.has_fake_computer_name()) {
+        fs.orig_get_comp_w = reinterpret_cast<FnGetComputerNameW>(resolve("GetComputerNameW"));
+        fs.orig_get_comp_a = reinterpret_cast<FnGetComputerNameA>(resolve("GetComputerNameA"));
+        fs.orig_get_comp_ex_w = reinterpret_cast<FnGetComputerNameExW>(resolve("GetComputerNameExW"));
+        fs.orig_get_comp_ex_a = reinterpret_cast<FnGetComputerNameExA>(resolve("GetComputerNameExA"));
+    }
+
+    DetourTransactionBegin();
+    DetourUpdateThread(GetCurrentThread());
+    if (fs.orig_get_vol_w) DetourAttach(reinterpret_cast<PVOID*>(&fs.orig_get_vol_w), HookedGetVolumeInformationW);
+    if (fs.orig_get_vol_a) DetourAttach(reinterpret_cast<PVOID*>(&fs.orig_get_vol_a), HookedGetVolumeInformationA);
+    if (fs.orig_get_comp_w) DetourAttach(reinterpret_cast<PVOID*>(&fs.orig_get_comp_w), HookedGetComputerNameW);
+    if (fs.orig_get_comp_a) DetourAttach(reinterpret_cast<PVOID*>(&fs.orig_get_comp_a), HookedGetComputerNameA);
+    if (fs.orig_get_comp_ex_w) DetourAttach(reinterpret_cast<PVOID*>(&fs.orig_get_comp_ex_w), HookedGetComputerNameExW);
+    if (fs.orig_get_comp_ex_a) DetourAttach(reinterpret_cast<PVOID*>(&fs.orig_get_comp_ex_a), HookedGetComputerNameExA);
+    DetourTransactionCommit();
 }
 
 } // namespace bridle::hook

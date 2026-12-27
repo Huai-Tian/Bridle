@@ -473,19 +473,34 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
                     </select>
                   </div>
                 </div>
-                <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px">
-                  <div>
-                    <label class="sec-title">自定义伪装 MAC（留空跟随模板）</label>
+                <div style="margin-bottom:12px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--surface-2)">
+                  <div class="between" style="margin-bottom:8px">
+                    <span class="sec-title" style="margin:0">独立设备指纹覆写（留空则跟随模板）</span>
                     <div class="row">
-                      <input type="text" id="appFakeMac" placeholder="如 02:A1:3F:8C:44:19" style="flex:1">
-                      <button class="btn btn-sm" id="btnRandAppMac">随机生成</button>
+                      <button class="btn btn-sm btn-primary" id="btnRandAppAllFp">🎲 一键随机独立指纹</button>
+                      <button class="btn btn-sm" id="btnClearAppAllFp">跟随模板</button>
                     </div>
                   </div>
-                  <div>
-                    <label class="sec-title">伪装机器指纹 MachineGuid（留空跟随模板）</label>
-                    <div class="row">
-                      <input type="text" id="appFakeGuid" placeholder="留空不修改，点随机生成新指纹" style="flex:1">
-                      <button class="btn btn-sm" id="btnRandAppGuid">随机生成</button>
+                  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+                    <div>
+                      <div class="hint" style="margin-bottom:3px">MAC 地址</div>
+                      <input type="text" id="appFakeMac" placeholder="留空跟随模板">
+                    </div>
+                    <div>
+                      <div class="hint" style="margin-bottom:3px">机器指纹 MachineGuid</div>
+                      <input type="text" id="appFakeGuid" placeholder="留空跟随模板">
+                    </div>
+                    <div>
+                      <div class="hint" style="margin-bottom:3px">系统卷序列号 VolumeSerial</div>
+                      <input type="text" id="appFakeVol" placeholder="如 A4F2-1C9E（留空跟随模板）">
+                    </div>
+                    <div>
+                      <div class="hint" style="margin-bottom:3px">计算机名 ComputerName</div>
+                      <input type="text" id="appFakeComp" placeholder="如 DESKTOP-7F2A9C1（留空跟随模板）">
+                    </div>
+                    <div style="grid-column:span 2">
+                      <div class="hint" style="margin-bottom:3px">系统产品 ID (ProductId)</div>
+                      <input type="text" id="appFakeProd" placeholder="如 00330-80000-00000-AA123（留空跟随模板）">
                     </div>
                   </div>
                 </div>
@@ -544,7 +559,7 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
                 <button class="subtab active" data-sub="fs" id="tabTplFs">隐藏文件 / 目录</button>
                 <button class="subtab" data-sub="proc" id="tabTplProc">隐藏进程</button>
                 <button class="subtab" data-sub="reg" id="tabTplReg">隐藏注册表</button>
-                <button class="subtab" data-sub="net">网络画像</button>
+                <button class="subtab" data-sub="net">网络与指纹</button>
               </div>
 
               <div id="tplStdPane">
@@ -563,60 +578,102 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
               </div>
 
               <div id="tplNetPane" style="display:none">
+                <div style="padding:12px 14px;border:1px solid var(--border);border-radius:8px;background:var(--surface-2);margin-bottom:12px">
+                  <div class="between" style="gap:10px">
+                    <div>
+                      <div style="font-weight:600;font-size:13.5px">设备指纹脱敏（给假值，不报错不罢工）</div>
+                      <div class="hint" id="tplFpSummary" style="margin-top:2px">点击右侧按钮即可一键生成 5 项逼真假指纹（MAC / MachineGuid / 卷序列号 / 计算机名 / ProductId）</div>
+                    </div>
+                    <div class="row">
+                      <button class="btn btn-sm btn-primary" id="btnRandTplAllFp">🎲 一键随机指纹</button>
+                      <button class="btn btn-sm" id="btnClearTplAllFp">恢复真实</button>
+                    </div>
+                  </div>
+                </div>
+
                 <div class="setting-row" id="rowMaskMac">
-                  <div><div>脱敏真实 MAC 地址</div><div class="hint">保留主网卡联网能力，将 MAC 替换为下方自定义/随机伪装值</div></div>
+                  <div><div>脱敏真实 MAC 地址</div><div class="hint">保留主网卡联网能力，替换真实硬件 MAC</div></div>
                   <label class="switch"><input type="checkbox" id="tplMaskMac"><span class="slider"></span></label>
                 </div>
-                <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0 12px">
-                  <div>
-                    <label class="sec-title">伪装 MAC 地址（开启 MAC 脱敏时生效）</label>
-                    <div class="row">
-                      <input type="text" id="tplFakeMac" placeholder="默认 02:00:00:00:00:01" style="flex:1">
-                      <button class="btn btn-sm" id="btnRandTplMac">随机生成</button>
-                    </div>
-                  </div>
-                  <div>
-                    <label class="sec-title">伪装机器指纹 MachineGuid（不报错、返回假值）</label>
-                    <div class="row">
-                      <input type="text" id="tplFakeGuid" placeholder="留空=读取真实值，点随机生成假指纹" style="flex:1">
-                      <button class="btn btn-sm" id="btnRandTplGuid">随机生成</button>
-                      <button class="btn btn-sm" id="btnClearTplGuid">清空</button>
-                    </div>
-                  </div>
-                </div>
                 <div class="setting-row" id="rowHideArp">
-                  <div><div>隐藏局域网 ARP 邻居表</div><div class="hint">阻止通过 ARP 缓存枚举同网段 / 同机房在线主机</div></div>
+                  <div><div>隐藏局域网 ARP 邻居表</div><div class="hint">阻止通过 ARP 缓存枚举同网段在线主机</div></div>
                   <label class="switch"><input type="checkbox" id="tplHideArp"><span class="slider"></span></label>
                 </div>
-                <div class="setting-row" id="rowHideLan">
-                  <div><div>阻止局域网私有网段主动扫描</div><div class="hint">拦截 RFC1918 私有网段探测与 ICMP Ping（自动放行默认网关与 DNS）</div></div>
-                  <label class="switch"><input type="checkbox" id="tplHideLan"><span class="slider"></span></label>
-                </div>
-                <div class="setting-row" id="rowHideProxy">
-                  <div><div>隐藏系统代理与代理环境变量</div><div class="hint">隐藏 WinHTTP 代理配置与 HTTP_PROXY 等变量（需走代理的软件请勿开启）</div></div>
-                  <label class="switch"><input type="checkbox" id="tplHideProxy"><span class="slider"></span></label>
-                </div>
 
-                <div style="margin-top:14px">
-                  <div class="between" style="margin-bottom:6px">
-                    <label class="sec-title" style="margin:0">隐藏虚拟 / 代理网卡（支持 re: 正则）</label>
-                    <button class="btn btn-sm" id="btnQuickVirtNic">+ 常见虚拟/代理网卡</button>
-                  </div>
-                  <div id="tplAdaptersList"></div>
-                  <div class="row" style="margin-top:6px">
-                    <input type="text" id="tplAddAdapterInput" placeholder="例如 re:(wintun|wireguard|clash|vmware)" style="flex:1">
-                    <button class="btn btn-sm btn-primary" id="btnTplAddAdapter">添加</button>
-                  </div>
-                </div>
+                <details id="tplNetAdv" style="margin-top:12px">
+                  <summary style="cursor:pointer;font-size:13px;font-weight:600;color:var(--text-muted);padding:6px 0">
+                    进阶：逐项微调 5 项设备指纹、局域网扫描、代理与网卡端口
+                  </summary>
+                  <div style="padding-top:10px">
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px">
+                      <div>
+                        <label class="sec-title">MAC 地址</label>
+                        <div class="row">
+                          <input type="text" id="tplFakeMac" placeholder="默认 02:00:00:00:00:01" style="flex:1">
+                          <button class="btn btn-sm" id="btnRandTplMac">随机</button>
+                        </div>
+                      </div>
+                      <div>
+                        <label class="sec-title">MachineGuid（机器唯一 ID）</label>
+                        <div class="row">
+                          <input type="text" id="tplFakeGuid" placeholder="留空=读取真实值" style="flex:1">
+                          <button class="btn btn-sm" id="btnRandTplGuid">随机</button>
+                        </div>
+                      </div>
+                      <div>
+                        <label class="sec-title">系统卷序列号（VolumeSerial）</label>
+                        <div class="row">
+                          <input type="text" id="tplFakeVol" placeholder="留空=读取真实值（如 A4F2-1C9E）" style="flex:1">
+                          <button class="btn btn-sm" id="btnRandTplVol">随机</button>
+                        </div>
+                      </div>
+                      <div>
+                        <label class="sec-title">计算机名（ComputerName）</label>
+                        <div class="row">
+                          <input type="text" id="tplFakeComp" placeholder="留空=读取真实值（如 DESKTOP-7F2A9C1）" style="flex:1">
+                          <button class="btn btn-sm" id="btnRandTplComp">随机</button>
+                        </div>
+                      </div>
+                      <div style="grid-column:span 2">
+                        <label class="sec-title">系统产品 ID（ProductId）</label>
+                        <div class="row">
+                          <input type="text" id="tplFakeProd" placeholder="留空=读取真实值（如 00330-80000-00000-AA123）" style="flex:1">
+                          <button class="btn btn-sm" id="btnRandTplProd">随机</button>
+                        </div>
+                      </div>
+                    </div>
 
-                <div style="margin-top:14px">
-                  <label class="sec-title">隐藏本机端口（同步拦截端口表枚举与 127.0.0.1 主动探测）</label>
-                  <div class="chips" id="tplPortChips"></div>
-                  <div class="row" style="margin-top:6px">
-                    <input type="text" id="tplAddPortInput" placeholder="输入端口号，如 7890" style="max-width:180px">
-                    <button class="btn btn-sm btn-primary" id="btnTplAddPort">添加端口</button>
+                    <div class="setting-row" id="rowHideLan">
+                      <div><div>阻止局域网私有网段主动扫描</div><div class="hint">拦截 RFC1918 私有网段探测与 ICMP Ping（自动放行网关与 DNS）</div></div>
+                      <label class="switch"><input type="checkbox" id="tplHideLan"><span class="slider"></span></label>
+                    </div>
+                    <div class="setting-row" id="rowHideProxy">
+                      <div><div>隐藏系统代理与代理环境变量</div><div class="hint">隐藏 WinHTTP 代理配置与 HTTP_PROXY 等变量（需走代理的软件请勿开启）</div></div>
+                      <label class="switch"><input type="checkbox" id="tplHideProxy"><span class="slider"></span></label>
+                    </div>
+
+                    <div style="margin-top:12px">
+                      <div class="between" style="margin-bottom:6px">
+                        <label class="sec-title" style="margin:0">隐藏虚拟 / 代理网卡（支持 re: 正则）</label>
+                        <button class="btn btn-sm" id="btnQuickVirtNic">+ 常见虚拟/代理网卡</button>
+                      </div>
+                      <div id="tplAdaptersList"></div>
+                      <div class="row" style="margin-top:6px">
+                        <input type="text" id="tplAddAdapterInput" placeholder="例如 re:(wintun|wireguard|clash|vmware)" style="flex:1">
+                        <button class="btn btn-sm btn-primary" id="btnTplAddAdapter">添加</button>
+                      </div>
+                    </div>
+
+                    <div style="margin-top:12px">
+                      <label class="sec-title">隐藏本机端口（同步拦截端口表枚举与 127.0.0.1 主动探测）</label>
+                      <div class="chips" id="tplPortChips"></div>
+                      <div class="row" style="margin-top:6px">
+                        <input type="text" id="tplAddPortInput" placeholder="输入端口号，如 7890" style="max-width:180px">
+                        <button class="btn btn-sm btn-primary" id="btnTplAddPort">添加端口</button>
+                      </div>
+                    </div>
                   </div>
-                </div>
+                </details>
               </div>
             </div>
           </div>
@@ -1024,6 +1081,25 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
     const h = Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
     return h.slice(0,8)+'-'+h.slice(8,12)+'-'+h.slice(12,16)+'-'+h.slice(16,20)+'-'+h.slice(20);
   }
+  function genRandomVolSerial() {
+    const b = new Uint8Array(4);
+    crypto.getRandomValues(b);
+    const h = Array.from(b, x => x.toString(16).padStart(2, '0').toUpperCase()).join('');
+    return h.slice(0,4) + '-' + h.slice(4,8);
+  }
+  function genRandomCompName() {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const b = new Uint8Array(7);
+    crypto.getRandomValues(b);
+    return 'DESKTOP-' + Array.from(b, x => chars[x % chars.length]).join('');
+  }
+  function genRandomProdId() {
+    const b = new Uint8Array(4);
+    crypto.getRandomValues(b);
+    const n1 = String(10000 + (b[0] * 256 + b[1]) % 89999);
+    const n2 = String(100 + b[2] % 899);
+    return '00330-' + n1 + '-00000-AA' + n2;
+  }
   function optToTri(v) { return v === true ? 'on' : (v === false ? 'off' : 'inherit'); }
   function triToOpt(v) { return v === 'on' ? true : (v === 'off' ? false : null); }
 
@@ -1049,6 +1125,9 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
     document.getElementById('appNetHideArp').value = optToTri(curApp.net_hide_arp);
     document.getElementById('appFakeMac').value = curApp.net_fake_mac || '';
     document.getElementById('appFakeGuid').value = curApp.reg_fake_machine_guid || '';
+    document.getElementById('appFakeVol').value = curApp.fp_volume_serial || '';
+    document.getElementById('appFakeComp').value = curApp.fp_computer_name || '';
+    document.getElementById('appFakeProd').value = curApp.reg_fake_product_id || '';
     document.getElementById('appFileHint').textContent = 'rules/' + curApp.id + '.json';
     document.getElementById('appAdv').open = false;
     renderAppTargets();
@@ -1107,6 +1186,9 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
     curApp.net_hide_arp = triToOpt(document.getElementById('appNetHideArp').value);
     curApp.net_fake_mac = document.getElementById('appFakeMac').value.trim();
     curApp.reg_fake_machine_guid = document.getElementById('appFakeGuid').value.trim();
+    curApp.fp_volume_serial = document.getElementById('appFakeVol').value.trim();
+    curApp.fp_computer_name = document.getElementById('appFakeComp').value.trim();
+    curApp.reg_fake_product_id = document.getElementById('appFakeProd').value.trim();
     if (!curApp.target_include || curApp.target_include.length === 0) {
       toast('请至少保留一个目标目录或程序', 'err');
       return;
@@ -1172,6 +1254,18 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
     document.getElementById('tplMaskMac').checked = !!curTpl.net_mask_mac;
     document.getElementById('tplFakeMac').value = curTpl.net_fake_mac || '';
     document.getElementById('tplFakeGuid').value = curTpl.reg_fake_machine_guid || '';
+    document.getElementById('tplFakeVol').value = curTpl.fp_volume_serial || '';
+    document.getElementById('tplFakeComp').value = curTpl.fp_computer_name || '';
+    document.getElementById('tplFakeProd').value = curTpl.reg_fake_product_id || '';
+    const activeFps = [];
+    if (curTpl.net_mask_mac) activeFps.push('MAC');
+    if (curTpl.reg_fake_machine_guid) activeFps.push('MachineGuid');
+    if (curTpl.fp_volume_serial) activeFps.push('卷序列号');
+    if (curTpl.fp_computer_name) activeFps.push('计算机名');
+    if (curTpl.reg_fake_product_id) activeFps.push('ProductId');
+    document.getElementById('tplFpSummary').textContent = activeFps.length
+      ? ('已启用 ' + activeFps.length + '/5 项伪装：' + activeFps.join(' · '))
+      : '尚未启用假指纹（点击右侧「一键随机指纹」即可自动生成全套假指纹）';
     document.getElementById('tplHideArp').checked = !!curTpl.net_hide_arp;
     document.getElementById('tplHideLan').checked = !!curTpl.net_hide_lan;
     document.getElementById('tplHideProxy').checked = !!curTpl.net_hide_proxy;
@@ -1321,6 +1415,9 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
     curTpl.net_mask_mac = document.getElementById('tplMaskMac').checked;
     curTpl.net_fake_mac = document.getElementById('tplFakeMac').value.trim();
     curTpl.reg_fake_machine_guid = document.getElementById('tplFakeGuid').value.trim();
+    curTpl.fp_volume_serial = document.getElementById('tplFakeVol').value.trim();
+    curTpl.fp_computer_name = document.getElementById('tplFakeComp').value.trim();
+    curTpl.reg_fake_product_id = document.getElementById('tplFakeProd').value.trim();
     curTpl.net_hide_arp = document.getElementById('tplHideArp').checked;
     curTpl.net_hide_lan = document.getElementById('tplHideLan').checked;
     curTpl.net_hide_proxy = document.getElementById('tplHideProxy').checked;
@@ -1572,30 +1669,56 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
     document.getElementById('audit-logs').style.display = b.dataset.sub === 'logs' ? 'block' : 'none';
     document.getElementById('audit-check').style.display = b.dataset.sub === 'check' ? 'block' : 'none';
   }));
-  document.getElementById('btnRandAppMac').addEventListener('click', () => {
+  document.getElementById('btnRandAppAllFp').addEventListener('click', () => {
     document.getElementById('appFakeMac').value = genRandomMac();
-    if (document.getElementById('appNetMaskMac').value === 'off') document.getElementById('appNetMaskMac').value = 'on';
-  });
-  document.getElementById('btnRandAppGuid').addEventListener('click', () => {
     document.getElementById('appFakeGuid').value = genRandomGuid();
+    document.getElementById('appFakeVol').value = genRandomVolSerial();
+    document.getElementById('appFakeComp').value = genRandomCompName();
+    document.getElementById('appFakeProd').value = genRandomProdId();
+    document.getElementById('appNetMaskMac').value = 'on';
+    toast('已为本软件生成一套独立随机指纹（保存并同步后生效）', 'ok');
+  });
+  document.getElementById('btnClearAppAllFp').addEventListener('click', () => {
+    ['appFakeMac','appFakeGuid','appFakeVol','appFakeComp','appFakeProd'].forEach(id => { document.getElementById(id).value = ''; });
+    document.getElementById('appNetMaskMac').value = 'inherit';
+  });
+  document.getElementById('btnRandTplAllFp').addEventListener('click', () => {
+    if (!curTpl) return;
+    curTpl.net_mask_mac = true;
+    curTpl.net_fake_mac = genRandomMac();
+    curTpl.reg_fake_machine_guid = genRandomGuid();
+    curTpl.fp_volume_serial = genRandomVolSerial();
+    curTpl.fp_computer_name = genRandomCompName();
+    curTpl.reg_fake_product_id = genRandomProdId();
+    renderTplNetPane();
+    toast('已生成全套 5 项随机设备指纹（记得点「保存并同步」）', 'ok');
+  });
+  document.getElementById('btnClearTplAllFp').addEventListener('click', () => {
+    if (!curTpl) return;
+    curTpl.net_mask_mac = false;
+    curTpl.net_fake_mac = '';
+    curTpl.reg_fake_machine_guid = '';
+    curTpl.fp_volume_serial = '';
+    curTpl.fp_computer_name = '';
+    curTpl.reg_fake_product_id = '';
+    renderTplNetPane();
+    toast('已恢复全部真实指纹', 'ok');
   });
   document.getElementById('btnRandTplMac').addEventListener('click', () => {
-    const v = genRandomMac();
-    document.getElementById('tplFakeMac').value = v;
-    document.getElementById('tplMaskMac').checked = true;
-    if (curTpl) { curTpl.net_fake_mac = v; curTpl.net_mask_mac = true; }
+    if (!curTpl) return;
+    curTpl.net_fake_mac = genRandomMac();
+    curTpl.net_mask_mac = true;
+    renderTplNetPane();
   });
-  document.getElementById('btnRandTplGuid').addEventListener('click', () => {
-    const v = genRandomGuid();
-    document.getElementById('tplFakeGuid').value = v;
-    if (curTpl) curTpl.reg_fake_machine_guid = v;
-  });
-  document.getElementById('btnClearTplGuid').addEventListener('click', () => {
-    document.getElementById('tplFakeGuid').value = '';
-    if (curTpl) curTpl.reg_fake_machine_guid = '';
-  });
+  document.getElementById('btnRandTplGuid').addEventListener('click', () => { if (curTpl) { curTpl.reg_fake_machine_guid = genRandomGuid(); renderTplNetPane(); } });
+  document.getElementById('btnRandTplVol').addEventListener('click', () => { if (curTpl) { curTpl.fp_volume_serial = genRandomVolSerial(); renderTplNetPane(); } });
+  document.getElementById('btnRandTplComp').addEventListener('click', () => { if (curTpl) { curTpl.fp_computer_name = genRandomCompName(); renderTplNetPane(); } });
+  document.getElementById('btnRandTplProd').addEventListener('click', () => { if (curTpl) { curTpl.reg_fake_product_id = genRandomProdId(); renderTplNetPane(); } });
   document.getElementById('tplFakeMac').addEventListener('input', (e) => { if (curTpl) curTpl.net_fake_mac = e.target.value.trim(); });
   document.getElementById('tplFakeGuid').addEventListener('input', (e) => { if (curTpl) curTpl.reg_fake_machine_guid = e.target.value.trim(); });
+  document.getElementById('tplFakeVol').addEventListener('input', (e) => { if (curTpl) curTpl.fp_volume_serial = e.target.value.trim(); });
+  document.getElementById('tplFakeComp').addEventListener('input', (e) => { if (curTpl) curTpl.fp_computer_name = e.target.value.trim(); });
+  document.getElementById('tplFakeProd').addEventListener('input', (e) => { if (curTpl) curTpl.reg_fake_product_id = e.target.value.trim(); });
   document.getElementById('statsFilter').addEventListener('input', renderStats);
   document.getElementById('btnRefreshStats').addEventListener('click', async () => {
     const btn = document.getElementById('btnRefreshStats');

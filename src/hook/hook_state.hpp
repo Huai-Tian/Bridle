@@ -94,8 +94,9 @@ NTSTATUS NTAPI HookedNtEnumerateKey(HANDLE KeyHandle, ULONG Index, ULONG KeyInfo
 NTSTATUS NTAPI HookedNtQueryValueKey(HANDLE KeyHandle, PUNICODE_STRING ValueName, ULONG KeyValueInformationClass,
                                      PVOID KeyValueInformation, ULONG Length, PULONG ResultLength);
 
-// Local network environment & fingerprint hooks (hook_net.cpp)
+// Local network environment & fingerprint hooks (hook_net.cpp / hook_reg.cpp)
 void install_net_hooks();
 void uninstall_net_hooks();
+void install_fp_hooks();
 
 } // namespace bridle::hook

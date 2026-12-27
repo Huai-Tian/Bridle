@@ -33,6 +33,9 @@ struct RuleDocument {
     std::vector<std::string> reg_hide;
     std::vector<std::string> reg_allow;
     std::string reg_fake_machine_guid;
+    std::string reg_fake_product_id;
+    std::string fp_fake_volume_serial;
+    std::string fp_fake_computer_name;
 
     std::vector<std::string> net_hide_adapters;
     std::vector<uint32_t> net_hide_ports;

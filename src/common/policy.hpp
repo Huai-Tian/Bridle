@@ -14,7 +14,7 @@ namespace bridle {
 // ABI-independent binary policy blob pushed from bridle.exe to bridle_hook64.dll / bridle_hook32.dll.
 // Contains ONLY restriction clauses and runtime metadata — zero target-matching rules.
 constexpr uint32_t kPolicyBlobMagic = 0x50445242; // 'BRDP'
-constexpr uint32_t kPolicyBlobVersion = 5;
+constexpr uint32_t kPolicyBlobVersion = 6;
 
 constexpr uint32_t kListModeBlacklist = 0;
 constexpr uint32_t kListModeWhitelist = 1;
@@ -57,6 +57,10 @@ struct PolicyData {
     std::vector<std::wstring> reg_allow_globs;
     std::vector<std::wstring> reg_allow_regexes;
     std::wstring reg_fake_machine_guid; // Empty = do not spoof MachineGuid
+    std::wstring reg_fake_product_id;   // Empty = do not spoof Windows ProductId
+    uint32_t fp_has_volume_serial{0};   // 1 = spoof GetVolumeInformation volume serial
+    uint32_t fp_volume_serial{0};
+    std::wstring fp_computer_name;      // Empty = do not spoof GetComputerName(Ex)
 
     // Local network environment & fingerprint restrictions
     uint32_t net_flags{0};
@@ -70,12 +74,17 @@ struct PolicyData {
                !net_hide_adapter_regexes.empty() || !net_hide_ports.empty();
     }
 
+    bool has_fp_restriction() const {
+        return !reg_fake_machine_guid.empty() || !reg_fake_product_id.empty() ||
+               fp_has_volume_serial != 0 || !fp_computer_name.empty();
+    }
+
     bool has_any_restriction() const {
         return fs_mode == kListModeWhitelist || proc_mode == kListModeWhitelist || reg_mode == kListModeWhitelist ||
                !fs_hide_literals.empty() || !fs_hide_globs.empty() || !fs_hide_regexes.empty() ||
                !proc_hide_globs.empty() || !proc_hide_regexes.empty() ||
                !reg_hide_literals.empty() || !reg_hide_globs.empty() || !reg_hide_regexes.empty() ||
-               !reg_fake_machine_guid.empty() ||
+               has_fp_restriction() ||
                has_net_restriction();
     }
 };
@@ -145,6 +154,10 @@ inline std::vector<uint8_t> serialize_policy_blob(const PolicyData& p) {
     detail::write_vec(buf, p.reg_allow_globs);
     detail::write_vec(buf, p.reg_allow_regexes);
     detail::write_wstr(buf, p.reg_fake_machine_guid);
+    detail::write_wstr(buf, p.reg_fake_product_id);
+    detail::write_u32(buf, p.fp_has_volume_serial);
+    detail::write_u32(buf, p.fp_volume_serial);
+    detail::write_wstr(buf, p.fp_computer_name);
     detail::write_u32(buf, p.net_flags);
     detail::write_wstr(buf, p.net_fake_mac);
     detail::write_vec(buf, p.net_hide_adapter_globs);
@@ -240,6 +253,10 @@ inline bool deserialize_policy_blob(const void* data, PolicyData& out) {
            read_vec(out.reg_allow_globs) &&
            read_vec(out.reg_allow_regexes) &&
            read_wstr(out.reg_fake_machine_guid) &&
+           read_wstr(out.reg_fake_product_id) &&
+           read_u32(out.fp_has_volume_serial) &&
+           read_u32(out.fp_volume_serial) &&
+           read_wstr(out.fp_computer_name) &&
            read_u32(out.net_flags) &&
            read_wstr(out.net_fake_mac) &&
            read_vec(out.net_hide_adapter_globs) &&
@@ -266,6 +283,10 @@ public:
         reg_allow_literals_ = p.reg_allow_literals;
         reg_allow_globs_ = p.reg_allow_globs;
         fake_machine_guid_ = p.reg_fake_machine_guid;
+        fake_product_id_ = p.reg_fake_product_id;
+        has_volume_serial_ = (p.fp_has_volume_serial != 0);
+        fake_volume_serial_ = p.fp_volume_serial;
+        fake_computer_name_ = p.fp_computer_name;
         net_flags_ = p.net_flags;
         parse_mac_bytes(p.net_fake_mac, fake_mac_bytes_);
         net_hide_adapter_globs_ = p.net_hide_adapter_globs;
@@ -293,12 +314,18 @@ public:
     }
 
     bool has_reg_rules() const {
-        return reg_mode_ == kListModeWhitelist || !fake_machine_guid_.empty() ||
+        return reg_mode_ == kListModeWhitelist || !fake_machine_guid_.empty() || !fake_product_id_.empty() ||
                !reg_hide_literals_.empty() || !reg_hide_globs_.empty() || !reg_hide_regexes_.empty();
     }
 
     bool has_fake_machine_guid() const { return !fake_machine_guid_.empty(); }
     const std::wstring& fake_machine_guid() const { return fake_machine_guid_; }
+    bool has_fake_product_id() const { return !fake_product_id_.empty(); }
+    const std::wstring& fake_product_id() const { return fake_product_id_; }
+    bool has_fake_volume_serial() const { return has_volume_serial_; }
+    uint32_t fake_volume_serial() const { return fake_volume_serial_; }
+    bool has_fake_computer_name() const { return !fake_computer_name_.empty(); }
+    const std::wstring& fake_computer_name() const { return fake_computer_name_; }
     const uint8_t* fake_mac_bytes() const { return fake_mac_bytes_; }
 
     bool has_net_rules() const {
@@ -540,6 +567,10 @@ private:
     uint32_t net_flags_{0};
     uint8_t fake_mac_bytes_[6]{0x02, 0x00, 0x00, 0x00, 0x00, 0x01};
     std::wstring fake_machine_guid_;
+    std::wstring fake_product_id_;
+    bool has_volume_serial_{false};
+    uint32_t fake_volume_serial_{0};
+    std::wstring fake_computer_name_;
     std::vector<std::wstring> net_hide_adapter_globs_;
     std::vector<std::wregex> net_hide_adapter_regexes_;
     std::vector<uint32_t> net_hide_ports_;

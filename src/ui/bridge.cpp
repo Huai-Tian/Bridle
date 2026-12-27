@@ -323,9 +323,19 @@ std::string CoreBridge::handle_message(const std::string& req_json) {
             reg_obj["hide"] = make_str_array(payload->get("reg_hide"));
             auto reg_allow_arr = make_str_array(payload->get("reg_allow"));
             if (!reg_allow_arr.empty()) reg_obj["allow"] = std::move(reg_allow_arr);
-            if (const auto* fg = payload->get("reg_fake_machine_guid"); fg && fg->is_string() && !fg->as_string().empty()) {
-                reg_obj["fake_machine_guid"] = fg->as_string();
-            }
+
+            json::Object fp_obj;
+            auto put_fp = [&](const char* payload_key, const char* json_key) {
+                if (const auto* v = payload->get(payload_key); v && v->is_string() && !v->as_string().empty()) {
+                    fp_obj[json_key] = v->as_string();
+                }
+            };
+            put_fp("reg_fake_machine_guid", "machine_guid");
+            put_fp("reg_fake_product_id", "product_id");
+            put_fp("fp_volume_serial", "volume_serial");
+            put_fp("fp_computer_name", "computer_name");
+            put_fp("net_fake_mac", "mac");
+            bool has_fp = !fp_obj.empty();
 
             json::Object net_obj;
             auto adapters_arr = make_str_array(payload->get("net_hide_adapters"));
@@ -342,16 +352,13 @@ std::string CoreBridge::handle_message(const std::string& req_json) {
             if (const auto* v = payload->get("net_hide_arp"); v && v->is_bool()) hide_arp = v->as_bool();
             if (const auto* v = payload->get("net_hide_lan"); v && v->is_bool()) hide_lan = v->as_bool();
             if (const auto* v = payload->get("net_hide_proxy"); v && v->is_bool()) hide_proxy = v->as_bool();
-            std::string fake_mac;
-            if (const auto* fm = payload->get("net_fake_mac"); fm && fm->is_string()) fake_mac = fm->as_string();
-            bool has_net = !adapters_arr.empty() || !ports_arr.empty() || !fake_mac.empty() ||
+            bool has_net = !adapters_arr.empty() || !ports_arr.empty() ||
                            mask_mac.has_value() || hide_arp.has_value() ||
                            hide_lan.has_value() || hide_proxy.has_value();
             if (has_net) {
                 if (!adapters_arr.empty()) net_obj["hide_adapters"] = std::move(adapters_arr);
                 if (!ports_arr.empty()) net_obj["hide_ports"] = std::move(ports_arr);
                 if (mask_mac.has_value()) net_obj["mask_mac"] = *mask_mac;
-                if (!fake_mac.empty()) net_obj["fake_mac"] = fake_mac;
                 if (hide_arp.has_value()) net_obj["hide_arp"] = *hide_arp;
                 if (hide_lan.has_value()) net_obj["hide_lan"] = *hide_lan;
                 if (hide_proxy.has_value()) net_obj["hide_proxy"] = *hide_proxy;
@@ -361,6 +368,7 @@ std::string CoreBridge::handle_message(const std::string& req_json) {
             res_obj["fs"] = std::move(fs_obj);
             res_obj["process"] = std::move(proc_obj);
             res_obj["registry"] = std::move(reg_obj);
+            if (has_fp) res_obj["fingerprint"] = std::move(fp_obj);
             if (has_net) res_obj["network"] = std::move(net_obj);
             doc["restrict"] = std::move(res_obj);
 
