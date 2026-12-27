@@ -584,7 +584,10 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
       <div id="audit-logs">
         <div class="between" style="margin-bottom:12px">
           <input type="text" id="statsFilter" placeholder="搜索进程名或被拦截的路径..." style="max-width:280px">
-          <button class="btn btn-sm btn-danger" id="btnClearStats">清空全部记录</button>
+          <div class="row">
+            <button class="btn btn-sm" id="btnRefreshStats">刷新记录</button>
+            <button class="btn btn-sm btn-danger" id="btnClearStats">清空全部记录</button>
+          </div>
         </div>
         <div id="statsBox"></div>
       </div>
@@ -954,21 +957,32 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
     renderAppsList();
   }
 
+  function dirOfPath(p) {
+    if (!p) return '';
+    const cleaned = p.replace(/[\\/]+$/, '');
+    if (/\.(exe|com|scr|bat|cmd)$/i.test(cleaned)) {
+      const idx = Math.max(cleaned.lastIndexOf('\\'), cleaned.lastIndexOf('/'));
+      return idx > 2 ? cleaned.slice(0, idx) : '';
+    }
+    return cleaned;
+  }
+
   function createAppFromPath(path) {
     if (!path) return;
     const label = basenameOf(path);
     const id = makeUniqueId(label, 'app');
     const hasBase = allTpls().some(t => t.id === 'privacy-baseline');
+    const selfDir = dirOfPath(path);
     const draft = {
       id, old_id: '', name: label, enabled: true, has_targets: true,
       extends: hasBase ? ['privacy-baseline'] : [],
       target_include: [path],
       target_exclude: ['*\\uninst*.exe'],
-      fs_hide: [], fs_allow: [], proc_hide: [], reg_hide: [],
+      fs_hide: [], fs_allow: selfDir ? [selfDir] : [], proc_hide: [], reg_hide: [],
       net_mask_mac: null, net_hide_arp: null, net_hide_lan: null, net_hide_proxy: null
     };
     selectApp(draft);
-    toast('已创建「' + label + '」，默认套用隐私基线，点右下角「保存并同步生效」即可', 'ok');
+    toast('已创建「' + label + '」，默认套用隐私基线并放行自身目录，点「保存并同步生效」即可', 'ok');
   }
 
   async function saveCurrentApp(alsoApply) {
@@ -1394,6 +1408,10 @@ details.adv .adv-body { padding: 4px 16px 16px; border-top: 1px solid var(--bord
     document.getElementById('audit-check').style.display = b.dataset.sub === 'check' ? 'block' : 'none';
   }));
   document.getElementById('statsFilter').addEventListener('input', renderStats);
+  document.getElementById('btnRefreshStats').addEventListener('click', async () => {
+    try { await refreshAll(); toast('已刷新拦截记录', 'ok'); }
+    catch (e) { toast(e.message, 'err'); }
+  });
   document.getElementById('btnClearStats').addEventListener('click', async () => {
     try { await rpc('clearStats'); toast('已清空拦截记录', 'ok'); await refreshAll(); }
     catch (e) { toast(e.message, 'err'); }
